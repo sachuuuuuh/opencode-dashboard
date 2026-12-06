@@ -17,10 +17,22 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
+# Every run: step is a bash script, including on windows-latest, where the
+# default shell would otherwise be PowerShell and these scripts would break.
+defaults:
+  run:
+    shell: bash
+
+# Never let two manual runs publish the same version at once.
+concurrency:
+  group: build-and-release
+  cancel-in-progress: false
+
 jobs:
   version:
     name: resolve version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -39,6 +51,7 @@ jobs:
           set -euo pipefail
           v="${INPUT_VERSION:-}"
           v="${v#v}"                     # accept "v1.2.3" as well as "1.2.3"
+          v="$(printf '%s' "$v" | tr -d '[:space:]')"
           if [ -z "$v" ]; then
             latest="$(git tag --list 'v*' --sort=-v:refname | head -n1 || true)"
             if [ -n "$latest" ]; then
@@ -49,6 +62,10 @@ jobs:
               v="$(sed -nE 's/^version = "([^"]+)".*/\1/p' Cargo.toml | head -n1)"
             fi
           fi
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::invalid version '$v' (expected MAJOR.MINOR.PATCH)" >&2
+            exit 1
+          fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "Release version: $v"
 
@@ -56,6 +73,7 @@ jobs:
     name: build (${{ matrix.name }})
     needs: version
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:
@@ -75,10 +93,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # The toolchain is pinned to the same version as rust-toolchain.toml.
+      # dtolnay/rust-toolchain requires an explicit toolchain, so the version
+      # branch is used rather than @master.
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@1.93.1
         with:
           targets: ${{ matrix.target }}
+          components: rustfmt, clippy
 
       - name: Cache cargo registry and build
         uses: Swatinem/rust-cache@v2
@@ -87,9 +109,16 @@ jobs:
         run: cargo fetch --locked
 
       - name: Stamp version into the crate
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          sed -i -E "s/^version = \"[^\"]+\"/version = \"${{ needs.version.outputs.version }}\"/" Cargo.toml
+          set -euo pipefail
+          sed -i -E "s/^version = \"[^\"]+\"/version = \"${VERSION}\"/" Cargo.toml
           grep -m1 '^version' Cargo.toml
+          grep -q "^version = \"${VERSION}\"" Cargo.toml || {
+            echo "::error::failed to stamp version ${VERSION}" >&2
+            exit 1
+          }
 
       - name: Test
         run: cargo test --offline
@@ -107,6 +136,7 @@ jobs:
   lint:
     name: fmt + clippy
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -114,7 +144,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@1.93.1
+        with:
+          components: rustfmt, clippy
 
       - name: Cache cargo registry and build
         uses: Swatinem/rust-cache@v2
@@ -127,8 +159,9 @@ jobs:
 
   release:
     name: publish release
-    needs: [version, build]
+    needs: [version, build, lint]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -143,17 +176,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ needs.version.outputs.version }}
           VERSION: ${{ needs.version.outputs.version }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          mv "dist/opencode-dashboard" "dist/opencode-dashboard-v${VERSION}-linux-x86_64"
-          mv "dist/opencode-dashboard.exe" "dist/opencode-dashboard-v${VERSION}-windows-x86_64.exe"
+          linux_bin="dist/opencode-dashboard"
+          win_bin="dist/opencode-dashboard.exe"
+          for f in "$linux_bin" "$win_bin"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::expected binary '$f' was not downloaded" >&2
+              ls -la dist >&2 || true
+              exit 1
+            fi
+          done
+          mv "$linux_bin" "dist/opencode-dashboard-v${VERSION}-linux-x86_64"
+          mv "$win_bin" "dist/opencode-dashboard-v${VERSION}-windows-x86_64.exe"
           ls -la dist
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists - replacing its binaries."
             gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" \
-              --target "${{ github.sha }}" \
+              --target "$COMMIT_SHA" \
               --title "$TAG" \
               --generate-notes \
               dist/*
