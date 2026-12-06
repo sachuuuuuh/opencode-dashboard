@@ -4,7 +4,8 @@ use crate::config::{Caches, Config};
 use crate::opencode::collect_repo_commits;
 use crate::util::*;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -47,15 +48,31 @@ fn int_or_zero(v: Option<&Value>) -> i64 {
     }
 }
 
-pub fn parse_router_events(path: &Path, limit: usize) -> Result<Vec<RouterEvent>, String> {
-    let text = std::fs::read_to_string(path)
+fn parse_router_events_with_count(
+    path: &Path,
+    limit: usize,
+) -> Result<(Vec<RouterEvent>, usize), String> {
+    let file = std::fs::File::open(path)
         .map_err(|_| format!("Router usage file not found: {}", path.display()))?;
-    let lines: Vec<&str> = text.lines().collect();
-    let lines: &[&str] = if limit > 0 && lines.len() > limit {
-        &lines[lines.len() - limit..]
-    } else {
-        &lines
-    };
+    let mut reader = BufReader::new(file);
+    let mut lines = VecDeque::new();
+    let mut total_lines = 0usize;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+            break;
+        }
+        total_lines += 1;
+        if limit == 0 {
+            lines.push_back(std::mem::take(&mut line));
+        } else {
+            lines.push_back(std::mem::take(&mut line));
+            while lines.len() > limit {
+                lines.pop_front();
+            }
+        }
+    }
     let mut events = Vec::with_capacity(lines.len());
     for line in lines {
         let line = line.trim();
@@ -108,7 +125,7 @@ pub fn parse_router_events(path: &Path, limit: usize) -> Result<Vec<RouterEvent>
             what_if: what_if_cost(&short, ti, to),
         });
     }
-    Ok(events)
+    Ok((events, total_lines))
 }
 
 pub fn read_rate_limits(path: &Path) -> Value {
@@ -130,11 +147,8 @@ pub fn query_router_stats(
     limits_path: Option<&Path>,
     worktrees: &[(String, String)],
 ) -> Result<Value, String> {
-    let total_lines = std::fs::read_to_string(events_path)
-        .map(|t| t.lines().count())
-        .map_err(|_| format!("Router usage file not found: {}", events_path.display()))?;
+    let (scanned, total_lines) = parse_router_events_with_count(events_path, MAX_ROUTER_EVENTS)?;
     let truncated = total_lines > MAX_ROUTER_EVENTS;
-    let scanned = parse_router_events(events_path, MAX_ROUTER_EVENTS)?;
 
     let unmetered = scanned.iter().filter(|e| e.ok && e.total == 0.0).count();
     let events: Vec<&RouterEvent> = scanned.iter().filter(|e| !e.ok || e.total != 0.0).collect();
@@ -689,6 +703,11 @@ mod tests {
         ];
         let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
         std::fs::write(&path, text).unwrap();
+        let (events, total_lines) = parse_router_events_with_count(&path, 2).unwrap();
+        assert_eq!(total_lines, 3);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].status, 429);
+
         let stats = query_router_stats(&path, None, &[]).unwrap();
         assert_eq!(stats["totals"]["requests"], 3);
         assert_eq!(stats["totals"]["ok"], 2);

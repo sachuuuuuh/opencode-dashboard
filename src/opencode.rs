@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 fn path_to_uri(path: &Path) -> String {
     let mut out = String::from("file:");
@@ -176,53 +176,24 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
     let mt = message_table(con);
     let pt = part_table(con);
 
-    let totals_row = con
-        .query_row(
-            &format!(
-                "SELECT (SELECT COUNT(*) FROM {st}) AS sessions,
-                        (SELECT COUNT(*) FROM {mt}) AS messages,
-                        (SELECT COALESCE(SUM(tokens_input),0) FROM {st}) AS ti,
-                        (SELECT COALESCE(SUM(tokens_output),0) FROM {st}) AS to_,
-                        (SELECT COALESCE(SUM(tokens_reasoning),0) FROM {st}) AS tr,
-                        (SELECT COALESCE(SUM(tokens_cache_read),0) FROM {st}) AS cr,
-                        (SELECT COALESCE(SUM(tokens_cache_write),0) FROM {st}) AS cw,
-                        (SELECT COALESCE(SUM(cost),0) FROM {st}) AS cost,
-                        (SELECT COALESCE(AVG((time_updated-time_created)/60000.0),0)
-                           FROM {st} WHERE time_created>0 AND time_updated>time_created) AS avg_dur"
-            ),
-            [],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, f64>(2)?,
-                    r.get::<_, f64>(3)?,
-                    r.get::<_, f64>(4)?,
-                    r.get::<_, f64>(5)?,
-                    r.get::<_, f64>(6)?,
-                    r.get::<_, f64>(7)?,
-                    r.get::<_, Option<f64>>(8)?.unwrap_or(0.0),
-                ))
-            },
-        )
+    let messages_count: i64 = con
+        .query_row(&format!("SELECT COUNT(*) FROM {mt}"), [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
-    let (
-        sessions_count,
-        messages_count,
-        ti_total,
-        to_total,
-        tr_total,
-        cr_total,
-        cw_total,
-        cost,
-        avg_dur,
-    ) = totals_row;
+    let mut sessions_count = 0i64;
+    let mut ti_total = 0.0f64;
+    let mut to_total = 0.0f64;
+    let mut tr_total = 0.0f64;
+    let mut cr_total = 0.0f64;
+    let mut cw_total = 0.0f64;
+    let mut cost_total = 0.0f64;
+    let mut duration_total = 0.0f64;
+    let mut duration_count = 0i64;
 
     let mut session_roll: HashMap<String, Roll> = HashMap::new();
     {
         let mut stmt = con
             .prepare(&format!(
-                "SELECT id, time_created,
+                "SELECT id, time_created, time_updated,
                         COALESCE(tokens_input,0) AS ti,
                         COALESCE(tokens_output,0) AS to_,
                         COALESCE(tokens_reasoning,0) AS tr,
@@ -237,17 +208,29 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, Option<i64>>(1)?.unwrap_or(0),
-                    r.get::<_, f64>(2)?,
+                    r.get::<_, Option<i64>>(2)?.unwrap_or(0),
                     r.get::<_, f64>(3)?,
                     r.get::<_, f64>(4)?,
                     r.get::<_, f64>(5)?,
                     r.get::<_, f64>(6)?,
                     r.get::<_, f64>(7)?,
+                    r.get::<_, f64>(8)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
         for row in rows.flatten() {
-            let (id, start, ti, to, tr, cr, cw, cost) = row;
+            let (id, start, updated, ti, to, tr, cr, cw, cost) = row;
+            sessions_count += 1;
+            ti_total += ti;
+            to_total += to;
+            tr_total += tr;
+            cr_total += cr;
+            cw_total += cw;
+            cost_total += cost;
+            if start > 0 && updated > start {
+                duration_total += (updated - start) as f64 / 60000.0;
+                duration_count += 1;
+            }
             let total = ti + to + tr + cr + cw;
             session_roll.insert(
                 id,
@@ -264,6 +247,11 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
             );
         }
     }
+    let avg_dur = if duration_count > 0 {
+        duration_total / duration_count as f64
+    } else {
+        0.0
+    };
 
     let mut session_parts: HashMap<String, Vec<Entry>> = HashMap::new();
     {
@@ -1214,7 +1202,7 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
             "unattributed": py_round(unattributed, 1),
             "cache_rate": cache_rate_v,
             "avg_tokens_per_session": avg_per_session,
-            "cost": cost,
+            "cost": cost_total,
             "avg_duration_min": avg_dur,
         },
         "sessions": sessions,
@@ -1345,14 +1333,103 @@ pub struct RepoCommit {
     pub del: i64,
 }
 
+type RepoCommitCache = Mutex<HashMap<(String, usize, String), Vec<RepoCommit>>>;
+
+static REPO_COMMIT_CACHE: OnceLock<RepoCommitCache> = OnceLock::new();
+
+fn git_dir(worktree: &Path) -> Option<PathBuf> {
+    let dotgit = worktree.join(".git");
+    if dotgit.is_dir() {
+        return Some(dotgit);
+    }
+    let text = std::fs::read_to_string(dotgit).ok()?;
+    let target = text.trim().strip_prefix("gitdir:")?.trim();
+    let path = PathBuf::from(target);
+    Some(if path.is_absolute() {
+        path
+    } else {
+        worktree.join(path)
+    })
+}
+
+fn git_head_value(worktree: &Path) -> String {
+    let Some(git_dir) = git_dir(worktree) else {
+        return "None".to_string();
+    };
+    let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD")) else {
+        return "None".to_string();
+    };
+    let head = head.trim();
+    let Some(reference) = head.strip_prefix("ref:") else {
+        return head.to_string();
+    };
+    let reference = reference.trim();
+
+    let common_dir = std::fs::read_to_string(git_dir.join("commondir"))
+        .ok()
+        .map(|path| {
+            let path = PathBuf::from(path.trim());
+            if path.is_absolute() {
+                path
+            } else {
+                git_dir.join(path)
+            }
+        })
+        .unwrap_or_else(|| git_dir.clone());
+    for candidate in [git_dir.join(reference), common_dir.join(reference)] {
+        if let Ok(value) = std::fs::read_to_string(candidate) {
+            return value.trim().to_string();
+        }
+    }
+    if let Ok(packed) = std::fs::read_to_string(common_dir.join("packed-refs")) {
+        if let Some(value) = packed
+            .lines()
+            .find_map(|line| line.strip_suffix(reference))
+            .and_then(|line| line.split_whitespace().next())
+        {
+            return value.to_string();
+        }
+    }
+    head.to_string()
+}
+
+#[cfg(test)]
+mod git_head_tests {
+    use super::*;
+
+    #[test]
+    fn reads_head_without_spawning_git() {
+        let root = std::env::temp_dir().join(format!(
+            "ocd-git-head-{}-{}",
+            std::process::id(),
+            chrono::Local::now()
+                .timestamp_nanos_opt()
+                .unwrap_or_default()
+        ));
+        let git = root.join(".git");
+        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(git.join("refs/heads/main"), "abc123\n").unwrap();
+        assert_eq!(git_head_value(&root), "abc123");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
 pub fn collect_repo_commits(worktrees: &[(String, String)], per_repo: usize) -> Vec<RepoCommit> {
     let mut commits = Vec::new();
     let mut seen = HashSet::new();
+    let cache = REPO_COMMIT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     for (name, wt) in worktrees {
         if wt.is_empty() || !seen.insert(wt.clone()) {
             continue;
         }
         if !Path::new(wt).is_dir() {
+            continue;
+        }
+        let head = git_head_value(Path::new(wt));
+        let key = (wt.clone(), per_repo, head);
+        if let Some(cached) = cache.lock().unwrap().get(&key).cloned() {
+            commits.extend(cached);
             continue;
         }
         let out = Command::new("git")
@@ -1368,11 +1445,12 @@ pub fn collect_repo_commits(worktrees: &[(String, String)], per_repo: usize) -> 
             continue;
         }
         let text = String::from_utf8_lossy(&out.stdout);
+        let mut repo_commits = Vec::new();
         let mut cur: Option<RepoCommit> = None;
         for line in text.lines() {
-            if let Some(idx) = line.find('\u{1f}') {
+            if line.contains('\u{1f}') {
                 if let Some(c) = cur.take() {
-                    commits.push(c);
+                    repo_commits.push(c);
                 }
                 let parts: Vec<&str> = line.split('\u{1f}').collect();
                 let ts = parts.get(2).and_then(|s| s.parse::<i64>().ok());
@@ -1387,7 +1465,6 @@ pub fn collect_repo_commits(worktrees: &[(String, String)], per_repo: usize) -> 
                     add: 0,
                     del: 0,
                 });
-                let _ = idx;
             } else if let Some(c) = cur.as_mut() {
                 if line.trim().is_empty() {
                     continue;
@@ -1405,8 +1482,10 @@ pub fn collect_repo_commits(worktrees: &[(String, String)], per_repo: usize) -> 
             }
         }
         if let Some(c) = cur {
-            commits.push(c);
+            repo_commits.push(c);
         }
+        cache.lock().unwrap().insert(key, repo_commits.clone());
+        commits.extend(repo_commits);
     }
     commits
 }
@@ -1422,16 +1501,7 @@ pub fn repo_heads(worktrees: &[(String, String)]) -> String {
             out.push_str(&format!("{wt}=None;"));
             continue;
         }
-        let head = Command::new("git")
-            .arg("-C")
-            .arg(wt)
-            .arg("rev-parse")
-            .arg("HEAD")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-        out.push_str(&format!("{wt}={:?};", head));
+        out.push_str(&format!("{wt}={:?};", git_head_value(Path::new(wt))));
     }
     out
 }
@@ -1493,27 +1563,60 @@ pub fn ledger_connect(db_path: &Path) -> Result<Connection, String> {
     Ok(con)
 }
 
-pub fn ledger_get_pref(db_path: &Path, key: &str) -> Option<Value> {
-    let con = ledger_connect(db_path).ok()?;
-    let raw: Option<String> = con
-        .query_row("SELECT value FROM prefs WHERE key=?", [key], |r| r.get(0))
-        .ok();
-    raw.and_then(|s| serde_json::from_str(&s).ok())
+pub fn ledger_get_prefs(db_path: &Path) -> HashMap<String, Value> {
+    let mut out = HashMap::new();
+    let path = ledger_path_for(db_path);
+    if !path.exists() {
+        return out;
+    }
+    let Ok(con) = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return out;
+    };
+    let Ok(mut stmt) = con.prepare("SELECT key, value FROM prefs") else {
+        return out;
+    };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+    else {
+        return out;
+    };
+    for (key, raw) in rows.flatten() {
+        if let Ok(value) = serde_json::from_str(&raw) {
+            out.insert(key, value);
+        }
+    }
+    out
+}
+
+pub fn ledger_set_prefs(db_path: &Path, prefs: &[(&str, &Value)]) -> bool {
+    let Ok(mut con) = ledger_connect(db_path) else {
+        return false;
+    };
+    let Ok(tx) = con.transaction() else {
+        return false;
+    };
+    let Ok(mut stmt) = tx.prepare(
+        "INSERT INTO prefs(key, value) VALUES(?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ) else {
+        return false;
+    };
+    for (key, value) in prefs {
+        let Ok(text) = serde_json::to_string(value) else {
+            return false;
+        };
+        if stmt.execute(rusqlite::params![key, text]).is_err() {
+            return false;
+        }
+    }
+    drop(stmt);
+    tx.commit().is_ok()
 }
 
 pub fn ledger_set_pref(db_path: &Path, key: &str, value: &Value) -> bool {
-    let Ok(con) = ledger_connect(db_path) else {
-        return false;
-    };
-    let Ok(text) = serde_json::to_string(value) else {
-        return false;
-    };
-    con.execute(
-        "INSERT INTO prefs(key, value) VALUES(?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        rusqlite::params![key, text],
-    )
-    .is_ok()
+    ledger_set_prefs(db_path, &[(key, value)])
 }
 
 pub fn sync_session_ledger(db_path: &Path, con: &Connection) -> bool {

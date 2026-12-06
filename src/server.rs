@@ -19,7 +19,7 @@ use tiny_http::{Header, Method, Response, Server};
 const PAGE: &str = include_str!("../assets/page.html");
 
 /// How many times to retry binding a port before giving up on it.
-const BIND_ATTEMPTS: usize = 40;
+const BIND_ATTEMPTS: usize = 8;
 /// Delay between bind attempts.
 const BIND_RETRY_MS: u64 = 25;
 
@@ -243,27 +243,27 @@ fn handle(app: &Arc<App>, req: tiny_http::Request) {
                     }
                 }
             } else if path.starts_with("/api/stats") {
-                let stats = match cached_local_stats(&app.cfg, &app.caches) {
-                    Ok(v) => (*v).clone(),
-                    Err(e) => blank_stats(Some(&e), None),
-                };
-                let body = serde_json::to_vec(&stats).unwrap_or_else(|_| b"{}".to_vec());
+                let body = match cached_local_stats(&app.cfg, &app.caches) {
+                    Ok(value) => serde_json::to_vec(value.as_ref()),
+                    Err(e) => serde_json::to_vec(&blank_stats(Some(&e), None)),
+                }
+                .unwrap_or_else(|_| b"{}".to_vec());
                 send(req, 200, "application/json", body);
             } else if path.starts_with("/api/router") {
                 let wt = worktrees(app);
-                let stats = match cached_router_stats(&app.cfg, &app.caches, &wt) {
-                    Ok(v) => (*v).clone(),
-                    Err(e) => blank_router_stats(Some(&e)),
-                };
-                let body = serde_json::to_vec(&stats).unwrap_or_else(|_| b"{}".to_vec());
+                let body = match cached_router_stats(&app.cfg, &app.caches, &wt) {
+                    Ok(value) => serde_json::to_vec(value.as_ref()),
+                    Err(e) => serde_json::to_vec(&blank_router_stats(Some(&e))),
+                }
+                .unwrap_or_else(|_| b"{}".to_vec());
                 send(req, 200, "application/json", body);
             } else if path.starts_with("/api/cline") {
                 let wt = worktrees(app);
-                let stats = match cached_cline_stats(&app.cfg, &app.caches, &wt) {
-                    Ok(v) => (*v).clone(),
-                    Err(e) => blank_cline_stats(Some(&e)),
-                };
-                let body = serde_json::to_vec(&stats).unwrap_or_else(|_| b"{}".to_vec());
+                let body = match cached_cline_stats(&app.cfg, &app.caches, &wt) {
+                    Ok(value) => serde_json::to_vec(value.as_ref()),
+                    Err(e) => serde_json::to_vec(&blank_cline_stats(Some(&e))),
+                }
+                .unwrap_or_else(|_| b"{}".to_vec());
                 send(req, 200, "application/json", body);
             } else {
                 send(req, 404, "text/plain", b"not found".to_vec());
@@ -344,6 +344,11 @@ fn bind(port: u16, cfg: &Config, caches: Caches) -> Result<Arc<App>, String> {
             }
             Err(e) => {
                 last_err = e.to_string();
+                // An occupied port will not become free by retrying in this
+                // process. Move to the next candidate immediately.
+                if e.kind() == std::io::ErrorKind::AddrInUse {
+                    break;
+                }
                 if attempt + 1 < BIND_ATTEMPTS {
                     thread::sleep(Duration::from_millis(BIND_RETRY_MS));
                 }

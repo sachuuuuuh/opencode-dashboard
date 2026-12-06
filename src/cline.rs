@@ -126,46 +126,51 @@ pub fn parse_cline_messages(
     let sess_dir = base.join("sessions");
     let entries = std::fs::read_dir(&sess_dir)
         .map_err(|_| format!("Cline sessions dir not found: {}", sess_dir.display()))?;
-    let mut session_dirs: Vec<(PathBuf, i64)> = Vec::new();
+    let mut session_dirs: Vec<(PathBuf, PathBuf, i64)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_dir() {
             continue;
         }
-        let mtime = std::fs::metadata(&path)
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos() as i64)
-            .unwrap_or(0);
-        session_dirs.push((path, mtime));
+        let Ok(read_dir) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        let newest = read_dir
+            .flatten()
+            .filter_map(|entry| {
+                let file = entry.path();
+                if !file
+                    .file_name()
+                    .map(|name| name.to_string_lossy().ends_with(".messages.json"))
+                    .unwrap_or(false)
+                {
+                    return None;
+                }
+                let mtime = std::fs::metadata(&file)
+                    .ok()
+                    .and_then(|metadata| metadata.modified().ok())
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_nanos() as i64)
+                    .unwrap_or(0);
+                Some((file, mtime))
+            })
+            .max_by_key(|(_, mtime)| *mtime);
+        if let Some((msg_file, mtime)) = newest {
+            session_dirs.push((path, msg_file, mtime));
+        }
     }
-    session_dirs.sort_by_key(|(_, m)| *m);
+    session_dirs.sort_by_key(|(_, _, mtime)| *mtime);
+    session_dirs.reverse();
 
     let mut events: Vec<ClineEvent> = Vec::new();
     let mut unmetered = 0usize;
-    for (sdir, _) in &session_dirs {
+    let mut truncated_scan = false;
+    for (sdir, msg_file, _) in &session_dirs {
         let sid = sdir
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         let info = meta.get(&sid).cloned().unwrap_or_default();
-        let mut msg_files: Vec<PathBuf> = std::fs::read_dir(sdir)
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.file_name()
-                            .map(|n| n.to_string_lossy().ends_with(".messages.json"))
-                            .unwrap_or(false)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        msg_files.sort();
-        let Some(msg_file) = msg_files.first() else {
-            continue;
-        };
         let Ok(text) = std::fs::read_to_string(msg_file) else {
             continue;
         };
@@ -254,6 +259,10 @@ pub fn parse_cline_messages(
                 prompt: info.4.chars().take(120).collect(),
             });
         }
+        if limit > 0 && events.len() >= limit {
+            truncated_scan = true;
+            break;
+        }
     }
     events.sort_by(|a, b| {
         msg_time(a.ts)
@@ -265,8 +274,8 @@ pub fn parse_cline_messages(
                     .cmp(b.at.as_deref().unwrap_or(""))
             })
     });
-    let truncated = limit > 0 && events.len() > limit;
-    if truncated {
+    let truncated = truncated_scan || (limit > 0 && events.len() > limit);
+    if limit > 0 && events.len() > limit {
         events = events[events.len() - limit..].to_vec();
     }
     Ok((events, unmetered, truncated))
@@ -893,6 +902,10 @@ mod tests {
             serde_json::to_string(&msgs).unwrap(),
         )
         .unwrap();
+        let (limited, _, truncated) = parse_cline_messages(&root, 1).unwrap();
+        assert_eq!(limited.len(), 1);
+        assert!(truncated);
+
         let stats = query_cline_stats(&root, &[]).unwrap();
         assert_eq!(stats["totals"]["requests"], 1);
         assert_eq!(stats["totals"]["tokens_total"], 165.0);

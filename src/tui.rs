@@ -4,7 +4,8 @@
 use crate::cline::cached_cline_stats;
 use crate::config::{Caches, Config};
 use crate::opencode::{
-    cached_local_stats, connect_ro, db_worktrees, ledger_get_pref, ledger_set_pref, session_prompts,
+    cached_local_stats, connect_ro, db_worktrees, ledger_get_prefs, ledger_set_pref,
+    ledger_set_prefs, session_prompts,
 };
 use crate::router::cached_router_stats;
 use crate::server::{self, App};
@@ -15,9 +16,9 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind};
 use crossterm::style::{Color, Print, SetAttribute, SetBackgroundColor, SetForegroundColor};
 use crossterm::{execute, queue, terminal};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{stdout, Write};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 pub const TUI_RANGES: [(&str, i64); 4] = [("14d", 14), ("30d", 30), ("90d", 90), ("All", 0)];
@@ -761,7 +762,7 @@ fn crossterm_color(c: Col) -> Color {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Cell {
     ch: char,
     style: St,
@@ -771,22 +772,30 @@ pub struct Screen {
     pub w: i64,
     pub h: i64,
     cells: Vec<Cell>,
+    previous: Vec<Cell>,
 }
 
 impl Screen {
     pub fn new(w: i64, h: i64) -> Self {
-        let blank = St::new(Col::Def, Col::Def, false);
+        let blank = Cell {
+            ch: ' ',
+            style: St::new(Col::Def, Col::Def, false),
+        };
+        let cells = vec![blank; (w.max(0) * h.max(0)) as usize];
         Screen {
             w,
             h,
-            cells: vec![
-                Cell {
-                    ch: ' ',
-                    style: blank
-                };
-                (w.max(0) * h.max(0)) as usize
-            ],
+            previous: cells.clone(),
+            cells,
         }
+    }
+
+    pub fn clear(&mut self) {
+        let blank = Cell {
+            ch: ' ',
+            style: St::new(Col::Def, Col::Def, false),
+        };
+        self.cells.fill(blank);
     }
 
     pub fn put(&mut self, y: i64, x: i64, text: &str, style: St) {
@@ -857,31 +866,42 @@ impl Screen {
         }
     }
 
-    pub fn flush(&self) -> std::io::Result<()> {
+    pub fn flush(&mut self) -> std::io::Result<()> {
         let mut out = stdout().lock();
-        let mut last: Option<St> = None;
+        let mut last_style: Option<St> = None;
+        let mut cursor: Option<(i64, i64)> = None;
         for y in 0..self.h {
-            queue!(out, MoveTo(0, y as u16))?;
             for x in 0..self.w {
-                let cell = self.cells[(y * self.w + x) as usize];
-                if last != Some(cell.style) {
-                    let s = cell.style;
+                let index = (y * self.w + x) as usize;
+                let cell = self.cells[index];
+                if self.previous.get(index) == Some(&cell) {
+                    continue;
+                }
+                if cursor != Some((x - 1, y)) {
+                    queue!(out, MoveTo(x as u16, y as u16))?;
+                    last_style = None;
+                }
+                if last_style != Some(cell.style) {
+                    let style = cell.style;
                     queue!(
                         out,
-                        SetForegroundColor(crossterm_color(s.fg)),
-                        SetBackgroundColor(crossterm_color(s.bg)),
-                        SetAttribute(if s.bold {
+                        SetForegroundColor(crossterm_color(style.fg)),
+                        SetBackgroundColor(crossterm_color(style.bg)),
+                        SetAttribute(if style.bold {
                             crossterm::style::Attribute::Bold
                         } else {
                             crossterm::style::Attribute::NormalIntensity
                         })
                     )?;
-                    last = Some(s);
+                    last_style = Some(style);
                 }
                 queue!(out, Print(cell.ch))?;
+                cursor = Some((x, y));
             }
         }
-        out.flush()
+        out.flush()?;
+        self.previous.clone_from(&self.cells);
+        Ok(())
     }
 }
 
@@ -1295,6 +1315,27 @@ impl Hotspot {
     }
 }
 
+struct HarnessLoad {
+    index: usize,
+    generation: u64,
+    result: Result<Arc<Value>, String>,
+}
+
+fn load_harness(index: usize, cfg: &Config, caches: &Caches) -> Result<Arc<Value>, String> {
+    match index {
+        0 => cached_local_stats(cfg, caches),
+        1 => {
+            let worktrees = db_worktrees(&cfg.db);
+            cached_router_stats(cfg, caches, &worktrees)
+        }
+        2 => {
+            let worktrees = db_worktrees(&cfg.db);
+            cached_cline_stats(cfg, caches, &worktrees)
+        }
+        _ => Err("unknown harness".to_string()),
+    }
+}
+
 pub struct Tui {
     cfg: Config,
     caches: Caches,
@@ -1325,36 +1366,38 @@ pub struct Tui {
     visible: Visibility,
     mode: String,
     pal: Palette,
+    data_tx: mpsc::Sender<HarnessLoad>,
+    data_rx: mpsc::Receiver<HarnessLoad>,
+    pending: HashSet<usize>,
+    load_generation: u64,
 }
 
-fn load_server_prefs(cfg: &Config) -> (bool, Option<u16>) {
-    if !cfg.db.exists() {
-        return (true, None);
-    }
-    let auto = ledger_get_pref(&cfg.db, "server_auto")
-        .map(|v| truthy(&v))
-        .unwrap_or(true);
-    let port = ledger_get_pref(&cfg.db, "server_port")
+fn load_server_prefs(prefs: &HashMap<String, Value>) -> (bool, Option<u16>) {
+    let auto = prefs.get("server_auto").map(truthy).unwrap_or(true);
+    let port = prefs
+        .get("server_port")
         .and_then(|v| v.as_u64())
         .and_then(|p| u16::try_from(p).ok())
         .filter(|p| *p > 0);
     (auto, port)
 }
 
-fn load_visibility(cfg: &Config) -> Visibility {
-    if !cfg.db.exists() {
-        return tui_initial_visibility(None);
-    }
-    match ledger_get_pref(&cfg.db, "harness_visibility") {
-        Some(v) => tui_initial_visibility(Some(&v)),
+fn load_visibility(prefs: &HashMap<String, Value>) -> Visibility {
+    match prefs.get("harness_visibility") {
+        Some(v) => tui_initial_visibility(Some(v)),
         None => tui_initial_visibility(None),
     }
 }
 
 impl Tui {
     fn new(cfg: Config) -> Self {
-        let visible = load_visibility(&cfg);
-        let (auto_start, port_pref) = load_server_prefs(&cfg);
+        let prefs = if cfg.db.exists() {
+            ledger_get_prefs(&cfg.db)
+        } else {
+            HashMap::new()
+        };
+        let visible = load_visibility(&prefs);
+        let (auto_start, port_pref) = load_server_prefs(&prefs);
         let mut cfg = cfg;
         // A port chosen in the TUI wins unless the user passed a non-default one.
         if cfg.port == 8765 {
@@ -1362,6 +1405,7 @@ impl Tui {
                 cfg.port = p;
             }
         }
+        let (data_tx, data_rx) = mpsc::channel();
         Tui {
             cfg,
             caches: Caches::new(),
@@ -1392,6 +1436,10 @@ impl Tui {
             visible,
             mode: "compact".to_string(),
             pal: palette(),
+            data_tx,
+            data_rx,
+            pending: HashSet::new(),
+            load_generation: 0,
         }
     }
 
@@ -1421,11 +1469,11 @@ impl Tui {
     }
 
     fn save_server_prefs(&self) {
-        let _ = ledger_set_pref(&self.cfg.db, "server_auto", &Value::Bool(self.auto_start));
-        let _ = ledger_set_pref(
+        let auto = Value::Bool(self.auto_start);
+        let port = Value::Number(self.cfg.port.into());
+        let _ = ledger_set_prefs(
             &self.cfg.db,
-            "server_port",
-            &Value::Number(self.cfg.port.into()),
+            &[("server_auto", &auto), ("server_port", &port)],
         );
     }
 
@@ -1563,6 +1611,9 @@ impl Tui {
         self.visible.set(key, now);
         self.save_visibility();
         self.ensure_visible_tab();
+        if now {
+            self.start_load(idx);
+        }
         self.set_status(format!(
             "{} {} (saved)",
             TUI_HARNESS_NAMES[idx],
@@ -1587,29 +1638,66 @@ impl Tui {
         TUI_RANGES[self.range_idx].0
     }
 
-    fn load_data(&mut self) {
-        self.status.clear();
-        let wt = db_worktrees(&self.cfg.db);
-        match cached_local_stats(&self.cfg, &self.caches) {
-            Ok(v) => self.s = Some(v),
-            Err(e) => {
-                self.s = None;
-                self.set_status(format!("OpenCode error: {e}"));
+    fn start_load(&mut self, index: usize) {
+        if !self.pending.insert(index) {
+            return;
+        }
+        self.loading = true;
+        let cfg = self.cfg.clone();
+        let caches = self.caches.clone();
+        let tx = self.data_tx.clone();
+        let generation = self.load_generation;
+        std::thread::spawn(move || {
+            let result = load_harness(index, &cfg, &caches);
+            let _ = tx.send(HarnessLoad {
+                index,
+                generation,
+                result,
+            });
+        });
+    }
+
+    fn poll_data(&mut self) {
+        while let Ok(loaded) = self.data_rx.try_recv() {
+            if loaded.generation != self.load_generation {
+                continue;
+            }
+            self.pending.remove(&loaded.index);
+            match (loaded.index, loaded.result) {
+                (0, Ok(value)) => self.s = Some(value),
+                (0, Err(error)) => {
+                    self.s = None;
+                    self.set_status(format!("OpenCode error: {error}"));
+                }
+                (1, Ok(value)) => self.r = Some(value),
+                (1, Err(_)) => self.r = None,
+                (2, Ok(value)) => self.c = Some(value),
+                (2, Err(_)) => self.c = None,
+                _ => {}
             }
         }
-        self.r = cached_router_stats(&self.cfg, &self.caches, &wt).ok();
-        self.c = cached_cline_stats(&self.cfg, &self.caches, &wt).ok();
-        self.last = Instant::now();
-        self.loading = false;
-        self.msg = format!("updated {}", Local::now().format("%H:%M:%S"));
+        if self.pending.is_empty() {
+            self.loading = false;
+            self.last = Instant::now();
+            self.msg = format!("updated {}", Local::now().format("%H:%M:%S"));
+        }
+    }
+
+    fn load_data(&mut self) {
+        self.status.clear();
+        for (index, key) in TUI_HARNESS_KEYS.iter().enumerate() {
+            if self.visible.get(key) {
+                self.start_load(index);
+            }
+        }
     }
 
     fn refresh(&mut self) {
-        self.loading = true;
         self.spinner = (self.spinner + 1) % 4;
+        self.load_generation += 1;
+        self.pending.clear();
         self.caches.clear();
         self.load_data();
-        self.loading = false;
     }
     fn build_cards(&self, tab: usize) -> Vec<Card> {
         let days = self.days();
@@ -3886,24 +3974,25 @@ impl Tui {
     }
 
     fn draw_body(&mut self, scr: &mut Screen, layout: &Layout, tab: usize, pal: &Palette) {
-        let payload = self
-            .payload(tab)
-            .map(|v| v.as_ref().clone())
-            .unwrap_or(Value::Null);
+        let payload = self.payload(tab).cloned();
         let days = self.days();
         let rng_label = self.range_label().to_string();
         let cards = self.build_cards(tab);
         self.draw_cards(scr, &layout.cards, &cards, pal);
-        let mut chart_rows: Vec<Value> = payload
-            .get("days")
+        let chart_rows: &[Value] = payload
+            .as_ref()
+            .and_then(|value| value.get("days"))
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if days > 0 && chart_rows.len() as i64 > days {
-            chart_rows = chart_rows[chart_rows.len() - days as usize..].to_vec();
-        }
+            .map(|rows| {
+                if days > 0 && rows.len() as i64 > days {
+                    &rows[rows.len() - days as usize..]
+                } else {
+                    rows.as_slice()
+                }
+            })
+            .unwrap_or(&[]);
         if let Some(chart) = layout.chart {
-            self.draw_chart(scr, chart, &chart_rows, pal, &rng_label);
+            self.draw_chart(scr, chart, chart_rows, pal, &rng_label);
         }
         if let Some(models) = layout.models {
             let cost_idx = if tab == 1 || tab == 2 { 12 } else { 7 };
@@ -3920,7 +4009,10 @@ impl Tui {
             self.draw_models(
                 scr,
                 models,
-                payload.get("models").unwrap_or(&Value::Null),
+                payload
+                    .as_ref()
+                    .and_then(|value| value.get("models"))
+                    .unwrap_or(&Value::Null),
                 pal,
                 cost_idx,
                 recovered,
@@ -3935,8 +4027,14 @@ impl Tui {
                 self.draw_records(
                     scr,
                     records,
-                    payload.get("records").unwrap_or(&Value::Null),
-                    payload.get("activity").unwrap_or(&Value::Null),
+                    payload
+                        .as_ref()
+                        .and_then(|value| value.get("records"))
+                        .unwrap_or(&Value::Null),
+                    payload
+                        .as_ref()
+                        .and_then(|value| value.get("activity"))
+                        .unwrap_or(&Value::Null),
                     pal,
                 );
             } else {
@@ -4969,12 +5067,6 @@ pub fn run(cfg: Config) -> Result<(), String> {
     let mut tui = Tui::new(cfg.clone());
     tui.ensure_visible_tab();
 
-    if tui.auto_start {
-        tui.start_server(11);
-    } else {
-        tui.status = "server auto-start disabled · open the Server tab".to_string();
-    }
-
     let mut out = stdout();
     terminal::enable_raw_mode().map_err(|e| e.to_string())?;
     execute!(
@@ -4990,11 +5082,22 @@ pub fn run(cfg: Config) -> Result<(), String> {
         let mut scr = Screen::new(w as i64, h as i64);
         tui.draw_loading(&mut scr);
         scr.flush().map_err(|e| e.to_string())?;
+
+        if tui.auto_start {
+            tui.start_server(11);
+        } else {
+            tui.status = "server auto-start disabled · open the Server tab".to_string();
+        }
         tui.load_data();
 
         loop {
+            tui.poll_data();
             let (w, h) = terminal::size().unwrap_or((80, 24));
-            let mut scr = Screen::new(w as i64, h as i64);
+            if scr.w != w as i64 || scr.h != h as i64 {
+                scr = Screen::new(w as i64, h as i64);
+            } else {
+                scr.clear();
+            }
             tui.draw(&mut scr);
             scr.flush().map_err(|e| e.to_string())?;
 
@@ -5026,7 +5129,7 @@ pub fn run(cfg: Config) -> Result<(), String> {
                     }
                 }
                 None => {
-                    if tui.last.elapsed() > Duration::from_secs(30) {
+                    if tui.pending.is_empty() && tui.last.elapsed() > Duration::from_secs(30) {
                         tui.refresh();
                     }
                 }

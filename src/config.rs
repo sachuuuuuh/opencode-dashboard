@@ -141,21 +141,13 @@ impl Default for Config {
     }
 }
 
-#[derive(Default)]
-pub struct Caches {
-    pub local: Mutex<Option<(String, Arc<Value>)>>,
-    pub router: Mutex<Option<(String, Arc<Value>)>>,
-    pub cline: Mutex<Option<(String, Arc<Value>)>>,
-}
+type CacheValue = Mutex<Option<(String, Arc<Value>)>>;
 
-impl Clone for Caches {
-    fn clone(&self) -> Self {
-        Self {
-            local: Mutex::new(self.local.lock().unwrap().clone()),
-            router: Mutex::new(self.router.lock().unwrap().clone()),
-            cline: Mutex::new(self.cline.lock().unwrap().clone()),
-        }
-    }
+#[derive(Default, Clone)]
+pub struct Caches {
+    pub local: Arc<CacheValue>,
+    pub router: Arc<CacheValue>,
+    pub cline: Arc<CacheValue>,
 }
 
 impl Caches {
@@ -167,5 +159,19 @@ impl Caches {
         *self.local.lock().unwrap() = None;
         *self.router.lock().unwrap() = None;
         *self.cline.lock().unwrap() = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn clones_share_cache_entries() {
+        let caches = Caches::new();
+        let clone = caches.clone();
+        *clone.local.lock().unwrap() = Some(("key".to_string(), Arc::new(json!({"ok": true}))));
+        assert!(caches.local.lock().unwrap().is_some());
     }
 }

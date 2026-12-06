@@ -146,8 +146,8 @@ opencode-dashboard [DB] [OPTIONS]
 | `--router-limits PATH` | Auto-detected | Path to Codex Router `rate-limits.json` |
 | `--cline-dir PATH` | Auto-detected | Path to the Cline Desktop data directory |
 | `--recovered-tokens N` | See below | Add a metadata-only recovered-history token figure; `0` disables it |
-| `--idle-timeout SECONDS` | `0` | Accepted CLI option; currently not forwarded by the standalone web entry point |
-| `--quiet` | Disabled | Accepted CLI option; currently not forwarded by the standalone web entry point |
+| `--idle-timeout SECONDS` | `0` | Shut down the standalone web server after this many seconds without a request |
+| `--quiet` | Disabled | Suppress per-request server logs |
 | `-h`, `--help` | — | Show command help |
 | `-V`, `--version` | — | Show the version |
 
@@ -218,6 +218,12 @@ In the Server tab:
 | `a` | Toggle server auto-start |
 
 The TUI also supports mouse input: click tabs and footer buttons, double-click a row for details, and use the wheel to scroll.
+
+### Fast startup on older machines
+
+The TUI renders its first frame before loading source data. Visible harness data is then loaded on a worker thread, so the terminal stays responsive while SQLite, JSONL, Cline, or Git data is being read. Hidden harnesses are not scanned until they are enabled.
+
+The renderer reuses its screen buffer and writes only changed cells. The web server and TUI share the same in-memory cache, and an occupied HTTP port moves immediately to the next available port instead of delaying startup with repeated bind attempts.
 
 ## Web dashboard
 
@@ -379,7 +385,7 @@ No installer or package-manager publication is currently automated.
 - Cline stores transcripts in its own application, so full prompt transcripts are not available in the dashboard.
 - Scanner limits keep the dashboard responsive, but very large histories may be partially represented.
 - Source schema changes in future OpenCode, Codex Router, or Cline versions may require reader updates.
-- `--quiet` and `--idle-timeout` are parsed by the CLI but are not currently applied by the standalone web launcher.
+- `--quiet` suppresses per-request logs in the standalone web launcher; the TUI-hosted server is always quiet.
 - The server is intentionally a local, single-user application and has no authentication or remote-access support.
 
 ## Contributing

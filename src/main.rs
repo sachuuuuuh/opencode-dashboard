@@ -106,14 +106,24 @@ fn main() -> ExitCode {
         eprintln!("warning: stdout is not a terminal; starting the web server instead");
     }
 
-    if let Err(e) = opencode::connect_ro(&cfg.db) {
-        eprintln!("warning: {e}");
+    if !cfg.db.exists() {
+        eprintln!("warning: database not found: {}", cfg.db.display());
         eprintln!(
             "The dashboard will still start and show a setup page once OpenCode has written data."
         );
     }
     let port = cfg.port;
-    match server::launch(cfg, config::Caches::new(), port, 0, false, false, 0) {
+    let quiet = cfg.quiet;
+    let idle_timeout = cfg.idle_timeout;
+    match server::launch(
+        cfg,
+        config::Caches::new(),
+        port,
+        0,
+        quiet,
+        false,
+        idle_timeout,
+    ) {
         Ok((app, handle)) => {
             let url = app
                 .url
