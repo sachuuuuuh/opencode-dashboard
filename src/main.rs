@@ -7,6 +7,7 @@ mod tui;
 mod util;
 
 use config::Config;
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
 fn usage() {
@@ -17,7 +18,8 @@ Arguments:\n  DB                       path to opencode.db (default ~/.local/sha
 Options:\n  --port PORT              HTTP port to serve on (default 8765)\n  \
 --idle-timeout SECONDS   shut down after SECONDS with no requests (0 = off)\n  \
 --quiet                  suppress per-request logging\n  \
---tui                    run the terminal UI (default web server otherwise)\n  \
+--tui                    run the terminal UI (default)\n  \
+--web                    run the web server only, without the terminal UI\n  \
 --router-events PATH     path to Codex Router usage-events.jsonl\n  \
 --router-limits PATH     path to Codex Router rate-limits.json\n  \
 --cline-dir PATH         path to Cline Desktop data dir\n  \
@@ -37,6 +39,7 @@ fn parse_args() -> Result<Config, String> {
                 std::process::exit(0);
             }
             "--tui" => cfg.tui = true,
+            "--web" => cfg.tui = false,
             "--quiet" => cfg.quiet = true,
             "--port" => {
                 let v = args.next().ok_or("--port needs a value")?;
@@ -86,13 +89,16 @@ fn main() -> ExitCode {
         }
     };
     if cfg.tui {
-        return match tui::run(cfg) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("error: {e}");
-                ExitCode::FAILURE
-            }
-        };
+        if std::io::stdout().is_terminal() {
+            return match tui::run(cfg) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        eprintln!("warning: stdout is not a terminal; starting the web server instead");
     }
 
     if let Err(e) = opencode::connect_ro(&cfg.db) {

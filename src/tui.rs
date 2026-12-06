@@ -24,6 +24,8 @@ pub const TUI_RANGES: [(&str, i64); 4] = [("14d", 14), ("30d", 30), ("90d", 90),
 pub const TUI_HARNESS_KEYS: [&str; 3] = ["opencode", "router", "cline"];
 pub const TUI_HARNESS_NAMES: [&str; 3] = ["OpenCode", "Codex", "Cline"];
 pub const TUI_HARNESS_SHORT: [&str; 3] = ["OC", "CX", "CL"];
+pub const TUI_RECAP_TAB: usize = 3;
+pub const TUI_SERVER_TAB: usize = 4;
 
 const DEFAULT_VISIBILITY: Visibility = Visibility {
     opencode: true,
@@ -114,7 +116,8 @@ fn truthy(v: &Value) -> bool {
 
 pub fn tui_tab_order(vis: &Visibility) -> Vec<usize> {
     let mut out: Vec<usize> = (0..3).filter(|i| vis.get(TUI_HARNESS_KEYS[*i])).collect();
-    out.push(3);
+    out.push(TUI_RECAP_TAB);
+    out.push(TUI_SERVER_TAB);
     out
 }
 
@@ -123,7 +126,8 @@ pub fn tui_tab_items(vis: &Visibility) -> Vec<(usize, &'static str, &'static str
         .filter(|i| vis.get(TUI_HARNESS_KEYS[*i]))
         .map(|i| (i, TUI_HARNESS_NAMES[i], TUI_HARNESS_SHORT[i]))
         .collect();
-    out.push((3, "Recap", "RC"));
+    out.push((TUI_RECAP_TAB, "Recap", "RC"));
+    out.push((TUI_SERVER_TAB, "Server", "SV"));
     out
 }
 
@@ -861,7 +865,6 @@ pub struct Glyphs {
     pub arrow: &'static str,
     pub ell: &'static str,
     pub mid: &'static str,
-    pub sep: &'static str,
     pub spark: [&'static str; 9],
     pub heat: [&'static str; 4],
     pub spin: [&'static str; 4],
@@ -892,7 +895,6 @@ pub fn glyphs() -> &'static Glyphs {
         arrow: "▶",
         ell: "…",
         mid: "·",
-        sep: "  ·  ",
         spark: [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
         heat: ["░", "▒", "▓", "█"],
         spin: ["◐", "◓", "◑", "◒"],
@@ -909,7 +911,6 @@ pub fn glyphs() -> &'static Glyphs {
         arrow: ">",
         ell: "..",
         mid: "|",
-        sep: "  |  ",
         spark: [" ", ".", ":", "-", "=", "+", "*", "#", "#"],
         heat: [".", ":", "+", "#"],
         spin: ["|", "/", "-", "\\"],
@@ -1213,19 +1214,66 @@ impl Modal {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    Quit,
+    Refresh,
+    Range,
+    Search,
+    Insights,
+    Help,
+    Harness,
+    ServerTab,
+    OpenWeb,
+    Tab(usize),
+    Row(usize),
+    ModalClose,
+    HarnessToggle(usize),
+    ServerStart,
+    ServerStop,
+    ServerRestart,
+    ServerAuto,
+    PortDec,
+    PortInc,
+    PortEdit,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Hotspot {
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
+    pub act: Act,
+}
+
+impl Hotspot {
+    fn contains(&self, x: i64, y: i64) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+}
+
 pub struct Tui {
     cfg: Config,
     caches: Caches,
     app: Option<Arc<App>>,
     url: Option<String>,
+    server_handle: Option<std::thread::JoinHandle<()>>,
+    auto_start: bool,
+    port_edit: Option<String>,
+    hot: Vec<Hotspot>,
+    last_click: Option<(Instant, Act)>,
+    last_click_at: Instant,
     tab: usize,
     s: Option<Arc<Value>>,
     r: Option<Arc<Value>>,
     c: Option<Arc<Value>>,
     msg: String,
     status: String,
+    status_at: Instant,
+    status_seen: String,
     last: Instant,
-    sel: [usize; 4],
+    sel: [usize; 5],
     modal: Option<Modal>,
     filter: String,
     search: Option<String>,
@@ -1235,6 +1283,20 @@ pub struct Tui {
     visible: Visibility,
     mode: String,
     pal: Palette,
+}
+
+fn load_server_prefs(cfg: &Config) -> (bool, Option<u16>) {
+    if !cfg.db.exists() {
+        return (true, None);
+    }
+    let auto = ledger_get_pref(&cfg.db, "server_auto")
+        .map(|v| truthy(&v))
+        .unwrap_or(true);
+    let port = ledger_get_pref(&cfg.db, "server_port")
+        .and_then(|v| v.as_u64())
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p > 0);
+    (auto, port)
 }
 
 fn load_visibility(cfg: &Config) -> Visibility {
@@ -1250,19 +1312,35 @@ fn load_visibility(cfg: &Config) -> Visibility {
 impl Tui {
     fn new(cfg: Config) -> Self {
         let visible = load_visibility(&cfg);
+        let (auto_start, port_pref) = load_server_prefs(&cfg);
+        let mut cfg = cfg;
+        // A port chosen in the TUI wins unless the user passed a non-default one.
+        if cfg.port == 8765 {
+            if let Some(p) = port_pref {
+                cfg.port = p;
+            }
+        }
         Tui {
             cfg,
             caches: Caches::new(),
             app: None,
             url: None,
+            server_handle: None,
+            auto_start,
+            port_edit: None,
+            hot: Vec::new(),
+            last_click: None,
+            last_click_at: Instant::now(),
             tab: 0,
             s: None,
             r: None,
             c: None,
             msg: String::new(),
             status: String::new(),
+            status_at: Instant::now(),
+            status_seen: String::new(),
             last: Instant::now(),
-            sel: [0; 4],
+            sel: [0; 5],
             modal: None,
             filter: String::new(),
             search: None,
@@ -1273,6 +1351,136 @@ impl Tui {
             mode: "compact".to_string(),
             pal: palette(),
         }
+    }
+
+    fn server_running(&self) -> bool {
+        self.app.is_some()
+    }
+
+    /// Set a transient status message. It fades back to the "updated" stamp
+    /// after a few seconds so the footer always shows fresh state.
+    fn set_status(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if text != self.status {
+            self.status_at = Instant::now();
+        }
+        self.status = text;
+    }
+
+    /// Clear a status message once its display window has elapsed.
+    fn expire_status(&mut self) {
+        if !self.status.is_empty()
+            && self.status == self.status_seen
+            && self.status_at.elapsed() > Duration::from_secs(4)
+        {
+            self.status.clear();
+        }
+        self.status_seen = self.status.clone();
+    }
+
+    fn save_server_prefs(&self) {
+        let _ = ledger_set_pref(&self.cfg.db, "server_auto", &Value::Bool(self.auto_start));
+        let _ = ledger_set_pref(
+            &self.cfg.db,
+            "server_port",
+            &Value::Number(self.cfg.port.into()),
+        );
+    }
+
+    fn start_server(&mut self, walk: usize) {
+        if self.app.is_some() {
+            self.set_status("server is already running".to_string());
+            return;
+        }
+        match server::launch(
+            self.cfg.clone(),
+            self.caches.clone(),
+            self.cfg.port,
+            walk,
+            true,
+            true,
+            0,
+        ) {
+            Ok((app, handle)) => {
+                self.url = app.url.lock().unwrap().clone();
+                // The server may have walked to a nearby port; track the real one.
+                if let Some(url) = &self.url {
+                    if let Some(p) = url.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) {
+                        self.cfg.port = p;
+                        self.save_server_prefs();
+                    }
+                }
+                self.app = Some(app);
+                self.server_handle = Some(handle);
+                self.set_status(format!(
+                    "server started at {}",
+                    self.url.clone().unwrap_or_default()
+                ));
+            }
+            Err(e) => {
+                self.set_status(format!(
+                    "could not start server on port {}: {e}",
+                    self.cfg.port
+                ));
+            }
+        }
+    }
+
+    fn stop_server(&mut self) {
+        if self.app.is_none() {
+            self.set_status("server is not running".to_string());
+            return;
+        }
+        if let Some(app) = self.app.take() {
+            app.keep_alive.store(false, std::sync::atomic::Ordering::SeqCst);
+            app.shutdown();
+        }
+        if let Some(handle) = self.server_handle.take() {
+            let _ = handle.join();
+        }
+        self.url = None;
+        self.set_status("server stopped".to_string());
+    }
+
+    fn restart_server(&mut self) {
+        self.stop_server();
+        self.start_server(0);
+        if self.app.is_some() {
+            self.set_status(format!("server restarted at {}", self.url.clone().unwrap_or_default()));
+        }
+    }
+
+    fn set_port(&mut self, port: u16) {
+        if port == 0 {
+            self.set_status("port must be between 1 and 65535".to_string());
+            return;
+        }
+        if port == self.cfg.port {
+            return;
+        }
+        let was_running = self.server_running();
+        if was_running {
+            self.stop_server();
+        }
+        self.cfg.port = port;
+        self.save_server_prefs();
+        if was_running {
+            self.start_server(0);
+        }
+        self.set_status(if was_running {
+            format!("port changed to {port} · server restarted")
+        } else {
+            format!("port changed to {port}")
+        });
+    }
+
+    fn toggle_auto_start(&mut self) {
+        self.auto_start = !self.auto_start;
+        self.save_server_prefs();
+        self.set_status(format!(
+            "server auto-start {}",
+            if self.auto_start { "enabled" } else { "disabled" }
+        ));
     }
 
     fn ensure_visible_tab(&mut self) {
@@ -1298,18 +1506,18 @@ impl Tui {
         let key = TUI_HARNESS_KEYS[idx];
         let shown = self.visible.count();
         if self.visible.get(key) && shown <= 1 {
-            self.status = "keep one harness visible".to_string();
+            self.set_status("keep one harness visible".to_string());
             return;
         }
         let now = !self.visible.get(key);
         self.visible.set(key, now);
         self.save_visibility();
         self.ensure_visible_tab();
-        self.status = format!(
+        self.set_status(format!(
             "{} {} (saved)",
             TUI_HARNESS_NAMES[idx],
             if now { "shown" } else { "hidden" }
-        );
+        ));
     }
 
     fn payload(&self, tab: usize) -> Option<&Arc<Value>> {
@@ -1330,27 +1538,20 @@ impl Tui {
     }
 
     fn load_data(&mut self) {
+        self.status.clear();
         let wt = db_worktrees(&self.cfg.db);
         match cached_local_stats(&self.cfg, &self.caches) {
             Ok(v) => self.s = Some(v),
             Err(e) => {
                 self.s = None;
-                self.msg = format!("OpenCode error: {e}");
+                self.set_status(format!("OpenCode error: {e}"));
             }
         }
         self.r = cached_router_stats(&self.cfg, &self.caches, &wt).ok();
         self.c = cached_cline_stats(&self.cfg, &self.caches, &wt).ok();
         self.last = Instant::now();
-        self.status.clear();
-        if self.url.is_some() {
-            self.msg = format!("updated {}", Local::now().format("%H:%M:%S"));
-        } else {
-            self.msg = format!(
-                "no web UI (ports {}-{} busy)",
-                self.cfg.port,
-                self.cfg.port + 10
-            );
-        }
+        self.loading = false;
+        self.msg = format!("updated {}", Local::now().format("%H:%M:%S"));
     }
 
     fn refresh(&mut self) {
@@ -1360,7 +1561,6 @@ impl Tui {
         self.load_data();
         self.loading = false;
     }
-
     fn build_cards(&self, tab: usize) -> Vec<Card> {
         let days = self.days();
         let ell = glyphs().ell;
@@ -1916,25 +2116,54 @@ impl Tui {
     }
 
     fn help_modal(&self) -> Modal {
-        let web = self.url.clone().unwrap_or_else(|| "unavailable (ports busy)".to_string());
+        let web = self.url.clone().unwrap_or_else(|| "unavailable (server off)".to_string());
         let bindings = [
             ("q", "quit the TUI"),
             ("r", "refresh all data (clears caches)"),
-            ("o / w", &format!("open Chrome UI: {web}")),
-            ("1-9 visible tabs", "switch tabs (tab/arrows also cycle)"),
+            ("o / w", &format!("open the web UI: {web}")),
+            ("1-9 visible tabs", "switch tabs (tab/left/right also cycle)"),
             ("up/down, j/k", "move selection in lists"),
             ("enter", "open the detail modal"),
             ("/ then enter", "filter sessions (esc cancels)"),
             ("t", "cycle range 14d / 30d / 90d / all"),
             ("i", "insights for this tab"),
             ("h", "show/hide harnesses (saved to the ledger)"),
+            ("s", "jump to the Server tab"),
             ("?", "this help"),
             ("esc", "close modal / clear filter"),
+        ];
+        let server = [
+            ("enter", "start the server, or stop it if running"),
+            ("c / z", "start / stop the server"),
+            ("x", "restart the server"),
+            ("p", "type a new port (enter applies)"),
+            ("- / +", "decrement / increment the port"),
+            ("a", "toggle server auto-start on launch"),
+        ];
+        let mouse = [
+            ("click", "tabs, footer buttons, list rows and modal controls"),
+            ("double-click", "open the detail view for a list row"),
+            ("wheel", "scroll lists and modals"),
+            ("click outside", "close an open modal"),
         ];
         let mut m = Modal::new("help", "Help");
         m.line(LineKind::H, "key bindings");
         m.line(LineKind::Blank, "");
         for (key, action) in bindings {
+            m.line(LineKind::K, key);
+            m.line(LineKind::D, format!("    {action}"));
+        }
+        m.line(LineKind::Blank, "");
+        m.line(LineKind::H, "server tab");
+        m.line(LineKind::Blank, "");
+        for (key, action) in server {
+            m.line(LineKind::K, key);
+            m.line(LineKind::D, format!("    {action}"));
+        }
+        m.line(LineKind::Blank, "");
+        m.line(LineKind::H, "mouse");
+        m.line(LineKind::Blank, "");
+        for (key, action) in mouse {
             m.line(LineKind::K, key);
             m.line(LineKind::D, format!("    {action}"));
         }
@@ -1944,7 +2173,34 @@ impl Tui {
     fn insights_modal(&self) -> Modal {
         let tab = self.tab;
         let g = glyphs();
-        let (name, rows) = if tab == 3 {
+        if tab == TUI_SERVER_TAB {
+            let mut m = Modal::new("server", "Server");
+            m.line(LineKind::H, "server status");
+            m.line(LineKind::Blank, "");
+            m.line(
+                LineKind::K,
+                if self.server_running() { "running" } else { "stopped" },
+            );
+            m.line(
+                LineKind::D,
+                format!(
+                    "    url     {}",
+                    self.url.clone().unwrap_or_else(|| "—".to_string())
+                ),
+            );
+            m.line(LineKind::D, format!("    port    {}", self.cfg.port));
+            m.line(
+                LineKind::D,
+                format!(
+                    "    auto    {}",
+                    if self.auto_start { "enabled" } else { "disabled" }
+                ),
+            );
+            m.line(LineKind::Blank, "");
+            m.line(LineKind::D, "press s to return to the server controls");
+            return m;
+        }
+        let (name, rows) = if tab == TUI_RECAP_TAB {
             let mut rows: Vec<InsightRow> = Vec::new();
             for (i, key) in TUI_HARNESS_KEYS.iter().enumerate() {
                 if !self.visible.get(key) {
@@ -2679,6 +2935,13 @@ impl Tui {
                 scr.put(ry, cx, &txt, attr);
                 cx += wd + 1;
             }
+            self.hot.push(Hotspot {
+                x: ix,
+                y: ry,
+                w: iw,
+                h: 1,
+                act: Act::Row(idx as usize),
+            });
         }
         if hint {
             let mut note = format!(
@@ -3187,6 +3450,8 @@ impl Tui {
         let g = glyphs();
         let pal = self.pal;
         let tab = self.tab;
+        self.hot.clear();
+        self.expire_status();
 
         scr.fill(0, 0, 1, w, pal.hdr);
         let brand = format!("{} OpenCode Dashboard", g.dot);
@@ -3219,16 +3484,21 @@ impl Tui {
             }
             let attr = if *idx == tab { pal.tab.bold() } else { pal.muted };
             scr.put(1, x, &text, attr);
+            self.hot.push(Hotspot {
+                x,
+                y: 1,
+                w: clen(&text),
+                h: 1,
+                act: Act::Tab(*idx),
+            });
             x += clen(&text) + 1;
         }
         let hidden_count = 3 - self.visible.count();
-        let mut hidden_shown = false;
         if hidden_count > 0 {
             let tag = format!("+{} hidden {} h", hidden_count, g.mid);
             if x + clen(&tag) <= w - 1 {
                 scr.put(1, x, &tag, pal.warn);
                 x += clen(&tag) + 1;
-                hidden_shown = true;
             }
         }
         let tabs_end = x;
@@ -3253,9 +3523,12 @@ impl Tui {
             }
         }
 
-        if layout.mode == "compact" {
+        if tab == TUI_SERVER_TAB {
+            let sh = std::cmp::max(5, h - 4);
+            self.draw_server(scr, 3, 1, sh, w - 2, &pal);
+        } else if layout.mode == "compact" {
             self.draw_compact(scr, w, h, &pal);
-        } else if tab == 3 {
+        } else if tab == TUI_RECAP_TAB {
             let rh = std::cmp::min(std::cmp::max(3, h - 5), 17);
             self.draw_recap(scr, 3, 1, rh, w - 2, &pal);
         } else {
@@ -3263,102 +3536,253 @@ impl Tui {
         }
 
         scr.put(h - 2, 0, &g.h.repeat(std::cmp::max(0, w - 1) as usize), pal.muted);
-        let mut parts: Vec<String> = ["q quit", "r refresh", "o web UI", "t range", "/ search", "i insights", "? help", "h harness"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        if w >= 100 {
-            parts[2] = match &self.url {
-                Some(url) => format!("o {url}"),
-                None => "o web UI off".to_string(),
-            };
-        } else if w < 80 {
-            parts = ["q quit", "r refresh", "t range", "/ search", "i insights", "? help", "h harness"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
-        }
-        if w < 36 {
-            parts = ["q quit", "? help", "h harness"].iter().map(|s| s.to_string()).collect();
-        } else if w < 64 {
-            parts = ["q quit", "r refresh", "i insights", "? help", "h harness"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
-        }
-        let hints_len = |p: &[String]| 1 + p.iter().map(|s| clen(s)).sum::<i64>() + g.sep.chars().count() as i64 * (p.len() as i64 - 1) + 1;
-        for optional in ["h harness", "i insights"] {
-            while parts.iter().any(|p| p == optional) && hints_len(&parts) > w - 1 {
-                parts.retain(|p| p != optional);
-            }
-        }
-        if hidden_count > 0 && !hidden_shown {
-            let tags = [
-                format!("+{} hidden {} h", hidden_count, g.mid),
-                format!("+{} hidden", hidden_count),
-            ];
-            let mut added = false;
-            for tag in &tags {
-                let mut trial = parts.clone();
-                trial.push(tag.clone());
-                if hints_len(&trial) <= w - 1 {
-                    parts.push(tag.clone());
-                    added = true;
-                    break;
-                }
-            }
-            if !added {
-                parts.retain(|p| p != "h harness");
-                for tag in &tags {
-                    let mut trial = parts.clone();
-                    trial.push(tag.clone());
-                    if hints_len(&trial) <= w - 1 {
-                        parts.push(tag.clone());
-                        break;
-                    }
-                }
-            }
-        }
-        let hints = format!(" {} ", parts.join(g.sep));
-        let searching = self.search.is_some();
-        let mut msg = self.msg.clone();
-        let attr;
-        if searching {
-            msg = format!("/ {}_   enter apply {} esc cancel", self.search.as_deref().unwrap_or(""), g.mid);
-            attr = pal.warn;
-        } else if self.loading {
-            let spin = g.spin[self.spinner % g.spin.len()];
-            msg = format!("{spin} refreshing…");
-            attr = pal.acc;
-        } else if !self.status.is_empty() {
-            msg = tui_fit(&self.status, std::cmp::max(4, w - 2) as usize, g.ell);
-            attr = pal.warn;
-        } else if !self.filter.is_empty() {
-            msg = format!("filter: {} {} esc clears", tui_fit(&self.filter, 18, g.ell), g.mid);
-            attr = pal.warn;
-        } else {
-            attr = pal.good;
-        }
-        if !msg.is_empty() {
-            let right_x = w - clen(&msg) - 2;
-            if !searching && right_x >= clen(&hints) + 1 {
-                scr.put(h - 1, 0, &hints, pal.muted);
-                scr.put(h - 1, right_x, &msg, attr);
-            } else if searching || attr != pal.good {
-                scr.put(h - 1, 1, &tui_fit(&msg, std::cmp::max(0, w - 2) as usize, g.ell), attr);
-            } else {
-                scr.put(h - 1, 0, &hints, pal.muted);
-            }
-        } else {
-            scr.put(h - 1, 0, &hints, pal.muted);
-        }
+        self.draw_footer(scr, w, h, &pal);
 
         if let Some(m) = self.modal.as_mut() {
             if m.kind == "harness" {
-                draw_harness_modal(scr, m, &self.visible, &pal);
+                draw_harness_modal(scr, m, &self.visible, &pal, &mut self.hot);
             } else {
-                draw_modal(scr, m, &pal);
+                draw_modal(scr, m, &pal, &mut self.hot);
             }
+        }
+    }
+
+    /// Bottom bar rendered as real buttons: every entry is clickable and maps
+    /// to the same action as its keyboard shortcut.
+    fn draw_footer(&mut self, scr: &mut Screen, w: i64, h: i64, pal: &Palette) {
+        let g = glyphs();
+        let y = h - 1;
+        let sep = format!(" {} ", g.mid);
+        let sep_w = clen(&sep);
+
+        if let Some(text) = self.search.as_ref() {
+            let msg = format!("/ {}_   enter apply {} esc cancel", text, g.mid);
+            scr.put(y, 1, &tui_fit(&msg, std::cmp::max(0, w - 2) as usize, g.ell), pal.warn);
+            return;
+        }
+
+        let (right_msg, right_attr) = if self.loading {
+            let spin = g.spin[self.spinner % g.spin.len()];
+            (format!("{spin} refreshing…"), pal.acc)
+        } else if !self.status.is_empty() {
+            (
+                tui_fit(&self.status, std::cmp::max(4, w / 2) as usize, g.ell),
+                pal.warn,
+            )
+        } else if !self.filter.is_empty() {
+            (
+                format!("filter: {} {} esc clears", tui_fit(&self.filter, 18, g.ell), g.mid),
+                pal.warn,
+            )
+        } else {
+            (self.msg.clone(), pal.good)
+        };
+
+        // The web button carries the longest label; shorten it in stages so
+        // narrow terminals keep every other button rather than dropping them.
+        let url_variants: Vec<String> = match &self.url {
+            Some(url) => vec![
+                format!("o {url}"),
+                url.strip_prefix("http://")
+                    .map(|u| format!("o {u}"))
+                    .unwrap_or_else(|| format!("o {url}")),
+                url.rsplit(':')
+                    .next()
+                    .map(|p| format!("o :{p}"))
+                    .unwrap_or_else(|| format!("o {url}")),
+            ],
+            None => vec!["o web off".to_string()],
+        };
+
+        let mut url_idx = 0usize;
+        let mut items: Vec<(String, Act, i32)> = vec![
+            ("q quit".to_string(), Act::Quit, 100),
+            ("r refresh".to_string(), Act::Refresh, 95),
+            (url_variants[0].clone(), Act::OpenWeb, 90),
+            ("t range".to_string(), Act::Range, 85),
+            ("/ search".to_string(), Act::Search, 80),
+            ("i insights".to_string(), Act::Insights, 75),
+            ("? help".to_string(), Act::Help, 70),
+            ("h harness".to_string(), Act::Harness, 65),
+            ("s server".to_string(), Act::ServerTab, 40),
+        ];
+
+        let right_len = clen(&right_msg);
+        let budget = w - if right_len > 0 { right_len + 3 } else { 1 };
+        let width_of = |items: &Vec<(String, Act, i32)>| -> i64 {
+            let labels: i64 = items.iter().map(|(l, _, _)| clen(l)).sum();
+            let seps = if items.is_empty() {
+                0
+            } else {
+                sep_w * (items.len() as i64 - 1)
+            };
+            labels + seps
+        };
+
+        // 1) shrink the URL label, 2) then drop the least important buttons.
+        while width_of(&items) > budget && url_idx + 1 < url_variants.len() {
+            url_idx += 1;
+            items[2].0 = url_variants[url_idx].clone();
+        }
+        while width_of(&items) > budget && items.len() > 1 {
+            let worst = items
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, _, p))| *p < 100)
+                .min_by_key(|(_, (_, _, p))| *p)
+                .map(|(i, _)| i);
+            match worst {
+                Some(i) => {
+                    items.remove(i);
+                }
+                None => break,
+            }
+        }
+
+        let mut x = 1;
+        for (i, (label, act, _)) in items.iter().enumerate() {
+            if i > 0 {
+                scr.put(y, x, &sep, pal.muted);
+                x += sep_w;
+            }
+            let attr = match act {
+                Act::Quit => pal.bad,
+                Act::Refresh => pal.acc,
+                Act::OpenWeb => pal.acc2,
+                Act::Range => pal.mag,
+                Act::Help => pal.warn,
+                _ => pal.muted,
+            };
+            scr.put(y, x, label, attr);
+            self.hot.push(Hotspot {
+                x,
+                y,
+                w: clen(label),
+                h: 1,
+                act: *act,
+            });
+            x += clen(label);
+        }
+
+        if right_len > 0 {
+            let right_x = w - right_len - 1;
+            if right_x > x {
+                scr.put(y, right_x, &right_msg, right_attr);
+            }
+        }
+    }
+
+
+
+    /// Draws a clickable `[ label ]` button and returns the next free column.
+    fn button(
+        &mut self,
+        scr: &mut Screen,
+        x: i64,
+        y: i64,
+        label: &str,
+        act: Act,
+        pal: &Palette,
+        active: bool,
+    ) -> i64 {
+        let text = format!("[ {label} ]");
+        let attr = if active { pal.acc.bold() } else { pal.dim };
+        scr.put(y, x, &text, attr);
+        self.hot.push(Hotspot {
+            x,
+            y,
+            w: clen(&text),
+            h: 1,
+            act,
+        });
+        x + clen(&text)
+    }
+
+    fn draw_server(&mut self, scr: &mut Screen, y: i64, x: i64, hh: i64, ww: i64, pal: &Palette) {
+        let g = glyphs();
+        scr.box_(y, x, hh, ww, "Server control", pal.border, pal.acc.bold());
+        let iw = ww - 4;
+        if iw < 24 || hh < 7 {
+            return;
+        }
+        let ix = x + 2;
+        let running = self.server_running();
+        let url = self.url.clone().unwrap_or_else(|| "not running".to_string());
+
+        let state = if running {
+            format!("{} running", g.dot)
+        } else {
+            format!("{} stopped", g.dot)
+        };
+        let state_attr = if running { pal.good.bold() } else { pal.muted };
+        scr.put(y + 1, ix, "status", pal.muted);
+        scr.put(y + 1, ix + 9, &tui_fit(&state, 20, g.ell), state_attr);
+        scr.put(y + 2, ix, "url", pal.muted);
+        scr.put(
+            y + 2,
+            ix + 9,
+            &tui_fit(&url, std::cmp::max(8, iw - 10) as usize, g.ell),
+            pal.acc2.bold(),
+        );
+
+        scr.put(y + 3, ix, "port", pal.muted);
+        match self.port_edit.clone() {
+            Some(edit) => {
+                scr.put(y + 3, ix + 9, &format!("{edit}_"), pal.warn.bold());
+                scr.put(
+                    y + 3,
+                    ix + 11 + clen(&edit),
+                    "enter apply · esc cancel",
+                    pal.muted,
+                );
+            }
+            None => {
+                let port_txt = self.cfg.port.to_string();
+                scr.put(y + 3, ix + 9, &port_txt, pal.value.bold());
+                let mut bx = ix + 11 + clen(&port_txt);
+                bx = self.button(scr, bx, y + 3, "-", Act::PortDec, pal, false);
+                bx += 2;
+                bx = self.button(scr, bx, y + 3, "+", Act::PortInc, pal, false);
+                bx += 2;
+                self.button(scr, bx, y + 3, "set", Act::PortEdit, pal, false);
+            }
+        }
+
+        scr.put(y + 4, ix, "auto", pal.muted);
+        self.button(
+            scr,
+            ix + 9,
+            y + 4,
+            if self.auto_start { "on" } else { "off" },
+            Act::ServerAuto,
+            pal,
+            self.auto_start,
+        );
+
+        let cy = y + 6;
+        let mut cx = ix;
+        cx = self.button(scr, cx, cy, "start", Act::ServerStart, pal, !running);
+        cx += 2;
+        cx = self.button(scr, cx, cy, "stop", Act::ServerStop, pal, running);
+        cx += 2;
+        cx = self.button(scr, cx, cy, "restart", Act::ServerRestart, pal, false);
+        cx += 2;
+        self.button(scr, cx, cy, "open", Act::OpenWeb, pal, running);
+
+        let hints = format!(
+            "enter start/stop {} x restart {} p set port {} a auto {} s back",
+            g.mid,
+            g.mid,
+            g.mid,
+            g.mid
+        );
+        if y + 7 <= y + hh - 2 {
+            scr.put(
+                y + 7,
+                ix,
+                &tui_fit(&hints, std::cmp::max(8, iw) as usize, g.ell),
+                pal.muted,
+            );
         }
     }
 
@@ -3392,7 +3816,7 @@ impl Tui {
     }
 }
 
-fn draw_modal(scr: &mut Screen, m: &mut Modal, pal: &Palette) {
+fn draw_modal(scr: &mut Screen, m: &mut Modal, pal: &Palette, hot: &mut Vec<Hotspot>) {
     let g = glyphs();
     let h = scr.h;
     let w = scr.w;
@@ -3454,9 +3878,22 @@ fn draw_modal(scr: &mut Screen, m: &mut Modal, pal: &Palette) {
         );
     }
     scr.put(my + mh - 2, mx + 2, &tui_fit(&hint, iw as usize, g.ell), pal.muted);
+    hot.push(Hotspot {
+        x: mx + 2,
+        y: my + mh - 2,
+        w: iw.min(clen(&hint)),
+        h: 1,
+        act: Act::ModalClose,
+    });
 }
 
-fn draw_harness_modal(scr: &mut Screen, m: &Modal, visible: &Visibility, pal: &Palette) {
+fn draw_harness_modal(
+    scr: &mut Screen,
+    m: &Modal,
+    visible: &Visibility,
+    pal: &Palette,
+    hot: &mut Vec<Hotspot>,
+) {
     let g = glyphs();
     let h = scr.h;
     let w = scr.w;
@@ -3487,6 +3924,13 @@ fn draw_harness_modal(scr: &mut Screen, m: &Modal, visible: &Visibility, pal: &P
             pal.dim
         };
         scr.put(row, mx + 2, &tui_fit(&format!("{cursor}{mark} {name}"), iw as usize, g.ell), attr);
+        hot.push(Hotspot {
+            x: mx + 2,
+            y: row,
+            w: iw,
+            h: 1,
+            act: Act::HarnessToggle(i),
+        });
     }
     if my + 5 <= my + mh - 2 {
         scr.put(my + 5, mx + 2, &tui_fit("space/enter toggle   h/esc close", iw as usize, g.ell), pal.muted);
@@ -3563,8 +4007,12 @@ impl Tui {
 
     fn open_detail(&mut self) {
         let tab = self.tab;
-        if tab == 3 {
+        if tab == TUI_RECAP_TAB {
             self.msg = "recap has no detail view".to_string();
+            return;
+        }
+        if tab == TUI_SERVER_TAB {
+            self.set_status("server controls are on this tab · enter starts/stops".to_string());
             return;
         }
         if self.mode == "compact" {
@@ -3585,11 +4033,176 @@ impl Tui {
         });
     }
 
+    /// Perform an action triggered by either a key press or a mouse click.
+    /// Returns false when the TUI should quit.
+    fn perform(&mut self, act: Act) -> bool {
+        match act {
+            Act::Quit => return false,
+            Act::Refresh => self.refresh(),
+            Act::Range => self.cycle_range(),
+            Act::Search => self.search = Some(String::new()),
+            Act::Insights => self.modal = Some(self.insights_modal()),
+            Act::Help => self.modal = Some(self.help_modal()),
+            Act::Harness => {
+                let mut m = Modal::new("harness", "Harnesses");
+                m.sel = 0;
+                self.modal = Some(m);
+            }
+            Act::ServerTab => {
+                self.tab = TUI_SERVER_TAB;
+            }
+            Act::OpenWeb => self.open_web(),
+            Act::Tab(idx) => {
+                self.tab = idx;
+                self.status.clear();
+            }
+            Act::Row(idx) => {
+                let tab = self.tab;
+                if tab < 3 {
+                    // Double-click a row to open its detail view.
+                    let repeat = matches!(self.last_click, Some((_, Act::Row(prev))) if prev == idx)
+                        && self.last_click_at.elapsed() < Duration::from_millis(400);
+                    self.last_click = Some((Instant::now(), Act::Row(idx)));
+                    self.last_click_at = Instant::now();
+                    self.sel[tab] = idx;
+                    if repeat {
+                        self.open_detail();
+                    }
+                }
+            }
+            Act::ModalClose => self.modal = None,
+            Act::HarnessToggle(idx) => self.toggle_harness(idx),
+            Act::ServerStart => self.start_server(0),
+            Act::ServerStop => self.stop_server(),
+            Act::ServerRestart => self.restart_server(),
+            Act::ServerAuto => self.toggle_auto_start(),
+            Act::PortDec => {
+                let p = self.cfg.port.saturating_sub(1).max(1);
+                self.set_port(p);
+            }
+            Act::PortInc => {
+                let p = self.cfg.port.saturating_add(1);
+                if p > 0 {
+                    self.set_port(p);
+                }
+            }
+            Act::PortEdit => {
+                self.port_edit = Some(self.cfg.port.to_string());
+                self.set_status("type a port, enter applies · esc cancels".to_string());
+            }
+        }
+        true
+    }
+
+    fn open_web(&mut self) {
+        if let Some(url) = self.url.clone() {
+            if open_chrome_window(&url) {
+                self.set_status(format!("opened {url}"));
+            } else {
+                self.set_status(format!("could not open a browser for {url}"));
+            }
+        } else {
+            self.set_status(format!(
+                "server is off — start it on the Server tab (port {})",
+                self.cfg.port
+            ));
+        }
+    }
+
+    /// Mouse handling: click a hotspot, scroll lists, drag nothing.
+    fn handle_mouse(&mut self, m: crossterm::event::MouseEvent) -> bool {
+        use crossterm::event::{MouseButton, MouseEventKind};
+        let x = m.column as i64;
+        let y = m.row as i64;
+        match m.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(h) = self
+                    .hot
+                    .iter()
+                    .rev()
+                    .find(|h| h.contains(x, y))
+                    .copied()
+                {
+                    return self.perform(h.act);
+                }
+                // Clicking outside a modal closes it.
+                if self.modal.is_some() {
+                    self.modal = None;
+                }
+            }
+            MouseEventKind::ScrollUp => {
+                self.scroll(-3);
+            }
+            MouseEventKind::ScrollDown => {
+                self.scroll(3);
+            }
+            MouseEventKind::Drag(_) => {
+                // Dragging selects rows in the active list.
+                if let Some(h) = self
+                    .hot
+                    .iter()
+                    .rev()
+                    .find(|h| h.contains(x, y))
+                    .copied()
+                {
+                    if matches!(h.act, Act::Row(_)) {
+                        return self.perform(h.act);
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn scroll(&mut self, delta: i64) {
+        if let Some(m) = self.modal.as_mut() {
+            if delta < 0 {
+                m.scroll = m.scroll.saturating_sub((-delta) as usize);
+            } else {
+                m.scroll += delta as usize;
+            }
+            return;
+        }
+        if self.tab < 3 {
+            self.move_sel(delta);
+        }
+    }
+
     fn handle_key(&mut self, key: KeyEvent) -> bool {
         if key.kind == KeyEventKind::Release {
             return true;
         }
         let code = key.code;
+        if self.port_edit.is_some() {
+            match code {
+                KeyCode::Esc => {
+                    self.port_edit = None;
+                    self.status.clear();
+                }
+                KeyCode::Enter => {
+                    let text = self.port_edit.take().unwrap_or_default();
+                    match text.trim().parse::<u16>() {
+                        Ok(p) if p > 0 => self.set_port(p),
+                        _ => self.set_status(format!("invalid port: {text}")),
+                    }
+                }
+                KeyCode::Backspace => {
+                    if let Some(s) = self.port_edit.as_mut() {
+                        s.pop();
+                    }
+                }
+                KeyCode::Char(c) if c.is_ascii_digit() => {
+                    if let Some(s) = self.port_edit.as_mut() {
+                        if s.chars().count() < 5 {
+                            s.push(c);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
         if self.search.is_some() {
             match code {
                 KeyCode::Esc => self.search = None,
@@ -3669,19 +4282,7 @@ impl Tui {
             KeyCode::Char('q') | KeyCode::Char('Q') => return false,
             KeyCode::Char('r') | KeyCode::Char('R') => self.refresh(),
             KeyCode::Char('o') | KeyCode::Char('O') | KeyCode::Char('w') | KeyCode::Char('W') => {
-                if let Some(url) = self.url.clone() {
-                    if open_chrome_window(&url) {
-                        self.msg = format!("opened {url}");
-                    } else {
-                        self.msg = format!("could not open a browser for {url}");
-                    }
-                } else {
-                    self.msg = format!(
-                        "Chrome UI unavailable: no free port at {}-{}",
-                        self.cfg.port,
-                        self.cfg.port + 10
-                    );
-                }
+                self.open_web();
             }
             KeyCode::Char('t') | KeyCode::Char('T') => self.cycle_range(),
             KeyCode::Char('?') => self.modal = Some(self.help_modal()),
@@ -3690,6 +4291,9 @@ impl Tui {
                 let mut m = Modal::new("harness", "Harnesses");
                 m.sel = 0;
                 self.modal = Some(m);
+            }
+            KeyCode::Char('s') | KeyCode::Char('S') => {
+                self.tab = TUI_SERVER_TAB;
             }
             KeyCode::Char('/') => self.search = Some(String::new()),
             KeyCode::Tab | KeyCode::Right => {
@@ -3701,7 +4305,7 @@ impl Tui {
             KeyCode::Char(c) if c.is_ascii_digit() && c != '0' => {
                 match tui_tab_for_key(c as i64, &self.visible) {
                     Some(idx) => self.tab = idx,
-                    None => self.status = "no tab there — press h to show a harness".to_string(),
+                    None => self.set_status("no tab there — press h to show a harness".to_string()),
                 }
             }
             KeyCode::Up | KeyCode::Char('k') => self.move_sel(-1),
@@ -3710,11 +4314,47 @@ impl Tui {
             KeyCode::PageDown => self.move_sel(8),
             KeyCode::Home => self.move_sel(-1_000_000_000),
             KeyCode::End => self.move_sel(1_000_000_000),
-            KeyCode::Enter => self.open_detail(),
+            KeyCode::Enter => {
+                if self.tab == TUI_SERVER_TAB {
+                    if self.server_running() {
+                        self.stop_server();
+                    } else {
+                        self.start_server(0);
+                    }
+                } else {
+                    self.open_detail();
+                }
+            }
             KeyCode::Esc => {
                 if !self.filter.is_empty() {
                     self.filter.clear();
                 }
+            }
+            KeyCode::Char('x') | KeyCode::Char('X') if self.tab == TUI_SERVER_TAB => {
+                self.restart_server();
+            }
+            KeyCode::Char('a') | KeyCode::Char('A') if self.tab == TUI_SERVER_TAB => {
+                self.toggle_auto_start();
+            }
+            KeyCode::Char('p') | KeyCode::Char('P') if self.tab == TUI_SERVER_TAB => {
+                self.port_edit = Some(self.cfg.port.to_string());
+                self.set_status("type a port, enter applies · esc cancels".to_string());
+            }
+            KeyCode::Char('-') if self.tab == TUI_SERVER_TAB => {
+                let p = self.cfg.port.saturating_sub(1).max(1);
+                self.set_port(p);
+            }
+            KeyCode::Char('+') | KeyCode::Char('=') if self.tab == TUI_SERVER_TAB => {
+                let p = self.cfg.port.saturating_add(1);
+                if p > 0 {
+                    self.set_port(p);
+                }
+            }
+            KeyCode::Char('c') | KeyCode::Char('C') if self.tab == TUI_SERVER_TAB => {
+                self.start_server(0);
+            }
+            KeyCode::Char('z') | KeyCode::Char('Z') if self.tab == TUI_SERVER_TAB => {
+                self.stop_server();
             }
             _ => {}
         }
@@ -3726,32 +4366,21 @@ pub fn run(cfg: Config) -> Result<(), String> {
     let mut tui = Tui::new(cfg.clone());
     tui.ensure_visible_tab();
 
-    match server::launch(
-        cfg.clone(),
-        tui.caches.clone(),
-        cfg.port,
-        11,
-        true,
-        true,
-        0,
-    ) {
-        Ok((app, _handle)) => {
-            tui.url = app.url.lock().unwrap().clone();
-            tui.app = Some(app);
-        }
-        Err(e) => {
-            eprintln!(
-                "warning: could not bind any port {}-{} ({e}); Chrome UI disabled",
-                cfg.port,
-                cfg.port + 10
-            );
-        }
+    if tui.auto_start {
+        tui.start_server(11);
+    } else {
+        tui.status = "server auto-start disabled · open the Server tab".to_string();
     }
 
     let mut out = stdout();
     terminal::enable_raw_mode().map_err(|e| e.to_string())?;
-    execute!(out, terminal::EnterAlternateScreen, crossterm::cursor::Hide)
-        .map_err(|e| e.to_string())?;
+    execute!(
+        out,
+        terminal::EnterAlternateScreen,
+        crossterm::cursor::Hide,
+        event::EnableMouseCapture
+    )
+    .map_err(|e| e.to_string())?;
 
     let result = (|| -> Result<(), String> {
         let (w, h) = terminal::size().unwrap_or((80, 24));
@@ -3767,16 +4396,25 @@ pub fn run(cfg: Config) -> Result<(), String> {
             scr.flush().map_err(|e| e.to_string())?;
 
             let mut pressed: Option<KeyEvent> = None;
+            let mut mouse: Option<crossterm::event::MouseEvent> = None;
             match event::poll(Duration::from_millis(200)) {
-                Ok(true) => {
-                    if let Ok(Event::Key(k)) = event::read() {
+                Ok(true) => match event::read() {
+                    Ok(Event::Key(k)) => {
                         if k.kind != KeyEventKind::Release {
                             pressed = Some(k);
                         }
                     }
-                }
+                    Ok(Event::Mouse(m)) => mouse = Some(m),
+                    Ok(_) => {}
+                    Err(e) => return Err(e.to_string()),
+                },
                 Ok(false) => {}
                 Err(e) => return Err(e.to_string()),
+            }
+            if let Some(m) = mouse {
+                if !tui.handle_mouse(m) {
+                    break;
+                }
             }
             match pressed {
                 Some(key) => {
@@ -3795,7 +4433,12 @@ pub fn run(cfg: Config) -> Result<(), String> {
     })();
 
     let _ = terminal::disable_raw_mode();
-    let _ = execute!(out, terminal::LeaveAlternateScreen, crossterm::cursor::Show);
+    let _ = execute!(
+        out,
+        event::DisableMouseCapture,
+        terminal::LeaveAlternateScreen,
+        crossterm::cursor::Show
+    );
     if let Some(app) = &tui.app {
         app.keep_alive.store(false, std::sync::atomic::Ordering::SeqCst);
         app.shutdown();
@@ -3857,25 +4500,29 @@ mod tests {
             router: true,
             cline: false,
         };
-        assert_eq!(tui_tab_order(&oc), vec![0, 3]);
-        assert_eq!(tui_tab_order(&all), vec![0, 1, 2, 3]);
-        assert_eq!(tui_tab_order(&cx), vec![1, 3]);
+        assert_eq!(tui_tab_order(&oc), vec![0, 3, 4]);
+        assert_eq!(tui_tab_order(&all), vec![0, 1, 2, 3, 4]);
+        assert_eq!(tui_tab_order(&cx), vec![1, 3, 4]);
         assert_eq!(
             tui_tab_items(&all),
             vec![
                 (0, "OpenCode", "OC"),
                 (1, "Codex", "CX"),
                 (2, "Cline", "CL"),
-                (3, "Recap", "RC")
+                (3, "Recap", "RC"),
+                (4, "Server", "SV")
             ]
         );
         assert_eq!(tui_tab_for_key('1' as i64, &oc), Some(0));
         assert_eq!(tui_tab_for_key('2' as i64, &oc), Some(3));
-        assert_eq!(tui_tab_for_key('3' as i64, &oc), None);
-        assert_eq!(tui_tab_for_key('9' as i64, &oc), None);
+        assert_eq!(tui_tab_for_key('3' as i64, &oc), Some(4));
+        assert_eq!(tui_tab_for_key('4' as i64, &oc), None);
+        assert_eq!(tui_tab_for_key('9' as i64, &all), None);
         assert_eq!(tui_tab_for_key('x' as i64, &all), None);
-        assert_eq!(tui_next_tab(3, 1, &oc), 0);
-        assert_eq!(tui_next_tab(0, -1, &oc), 3);
+        assert_eq!(tui_next_tab(4, 1, &oc), 0);
+        assert_eq!(tui_next_tab(0, -1, &oc), 4);
+        assert_eq!(tui_next_tab(3, 1, &oc), 4);
+        assert_eq!(tui_next_tab(4, -1, &oc), 3);
     }
 
     #[test]
@@ -4036,6 +4683,77 @@ mod tests {
         let lines = tui_wrap("the quick brown fox", 10);
         assert!(lines.iter().all(|l| l.chars().count() <= 10));
         assert_eq!(lines.join(" ").split_whitespace().collect::<Vec<_>>().join(" "), "the quick brown fox");
+    }
+
+    #[test]
+    fn hotspot_hit_testing() {
+        let h = Hotspot {
+            x: 10,
+            y: 5,
+            w: 4,
+            h: 1,
+            act: Act::Refresh,
+        };
+        assert!(h.contains(10, 5));
+        assert!(h.contains(13, 5));
+        assert!(!h.contains(14, 5));
+        assert!(!h.contains(10, 6));
+        assert!(!h.contains(9, 5));
+    }
+
+    #[test]
+    fn server_lifecycle_controls_port_and_prefs() {
+        let mut cfg = Config::default();
+        cfg.db = std::env::temp_dir().join("ocd-tui-test-nonexistent.db");
+        cfg.port = 18921;
+        let mut tui = Tui::new(cfg);
+
+        assert!(!tui.server_running());
+        tui.start_server(0);
+        assert!(tui.server_running());
+        assert!(tui.url.as_deref().unwrap_or("").starts_with("http://127.0.0.1:"));
+        assert_eq!(tui.cfg.port, 18921);
+
+        // Changing the port while running restarts the server on the new port.
+        tui.set_port(18922);
+        assert!(tui.server_running());
+        assert_eq!(tui.cfg.port, 18922);
+        assert!(tui.url.as_deref().unwrap_or("").ends_with(":18922"));
+
+        // Stopping releases the port, so it can be bound again right away.
+        tui.stop_server();
+        assert!(!tui.server_running());
+        assert!(tui.url.is_none());
+        tui.start_server(0);
+        assert!(tui.server_running());
+        assert_eq!(tui.cfg.port, 18922);
+
+        // Auto-start toggles and is persisted.
+        assert!(tui.auto_start);
+        tui.toggle_auto_start();
+        assert!(!tui.auto_start);
+        tui.toggle_auto_start();
+        assert!(tui.auto_start);
+
+        // Port 0 is rejected.
+        tui.set_port(0);
+        assert_eq!(tui.cfg.port, 18922);
+
+        tui.stop_server();
+    }
+
+    #[test]
+    fn status_messages_expire_back_to_updated_stamp() {
+        let mut cfg = Config::default();
+        cfg.db = std::env::temp_dir().join("ocd-tui-test-nonexistent.db");
+        let mut tui = Tui::new(cfg);
+        tui.set_status("hello");
+        assert_eq!(tui.status, "hello");
+        tui.expire_status();
+        assert_eq!(tui.status, "hello");
+        tui.status_at = Instant::now() - Duration::from_secs(10);
+        tui.expire_status();
+        assert!(tui.status.is_empty());
     }
 
     #[test]

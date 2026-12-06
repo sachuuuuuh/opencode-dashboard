@@ -33,7 +33,7 @@ impl Default for Config {
             quiet: false,
             port: 8765,
             idle_timeout: 0,
-            tui: false,
+            tui: true,
         }
     }
 }

@@ -31,6 +31,7 @@ pub struct App {
     pub caches: Caches,
     pub quiet: AtomicBool,
     pub keep_alive: AtomicBool,
+    pub stopped: AtomicBool,
     last_request: Mutex<f64>,
     windows: Mutex<HashMap<String, f64>>,
     had_window: AtomicBool,
@@ -46,6 +47,7 @@ impl App {
             caches,
             quiet: AtomicBool::new(false),
             keep_alive: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
             last_request: Mutex::new(now_secs()),
             windows: Mutex::new(HashMap::new()),
             had_window: AtomicBool::new(false),
@@ -82,15 +84,26 @@ impl App {
     }
 
     pub fn shutdown(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
         if let Some(server) = self.server.lock().unwrap().as_ref() {
             server.unblock();
         }
+        // Drop the listener so the port is released immediately and a restart
+        // on the same port can bind straight away.
+        *self.server.lock().unwrap() = None;
+        *self.url.lock().unwrap() = None;
     }
 
     pub fn start_idle_monitor(self: &Arc<Self>, idle_timeout: u64) {
         let app = self.clone();
         thread::spawn(move || loop {
+            if app.stopped.load(Ordering::SeqCst) {
+                return;
+            }
             thread::sleep(Duration::from_secs(5));
+            if app.stopped.load(Ordering::SeqCst) {
+                return;
+            }
             let now = now_secs();
             let last = *app.last_request.lock().unwrap();
             let windowless = app.had_window.load(Ordering::SeqCst)

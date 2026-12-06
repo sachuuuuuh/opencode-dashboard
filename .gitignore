@@ -1,3 +1,26 @@
+# Rust build output
 /target/
+
+# Local runtime data
 *.usage-ledger.sqlite
 *.log
+
+# Editor / OS cruft
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Rust backup and profiling artifacts
+**/*.rs.bk
+*.pdb
+*.profraw
+*.profdata
+lcov.info
+
+# Local scratch files
+*.tmp
+.env
+.env.local
