@@ -41,7 +41,9 @@ fn at_local(ts_ms: f64) -> Option<String> {
         secs += 1;
         micros = 0;
     }
-    let dt = Local.timestamp_opt(secs, (micros * 1_000) as u32).single()?;
+    let dt = Local
+        .timestamp_opt(secs, (micros * 1_000) as u32)
+        .single()?;
     let fmt = if micros == 0 {
         chrono::SecondsFormat::Secs
     } else {
@@ -181,8 +183,12 @@ pub fn parse_cline_messages(
             let metrics = m.get("metrics").and_then(Value::as_object);
             let ti = metrics.map(|x| get_num(x, "inputTokens")).unwrap_or(0.0);
             let to = metrics.map(|x| get_num(x, "outputTokens")).unwrap_or(0.0);
-            let cr = metrics.map(|x| get_num(x, "cacheReadTokens")).unwrap_or(0.0);
-            let cw = metrics.map(|x| get_num(x, "cacheWriteTokens")).unwrap_or(0.0);
+            let cr = metrics
+                .map(|x| get_num(x, "cacheReadTokens"))
+                .unwrap_or(0.0);
+            let cw = metrics
+                .map(|x| get_num(x, "cacheWriteTokens"))
+                .unwrap_or(0.0);
             let total = ti + to + cr + cw;
             let model_info = m.get("modelInfo").and_then(Value::as_object);
             let model = model_info
@@ -328,7 +334,11 @@ pub fn query_cline_stats(
                 m.cache,
                 m.ok,
                 m.err,
-                if m.ok != 0 { py_round(tot / m.ok as f64, 0) } else { 0.0 },
+                if m.ok != 0 {
+                    py_round(tot / m.ok as f64, 0)
+                } else {
+                    0.0
+                },
                 cache_rate(m.ti, m.cache),
                 m.provider,
                 cline_is_free(name),
@@ -336,7 +346,11 @@ pub fn query_cline_stats(
             ])
         })
         .collect();
-    model_rows.sort_by(|a, b| num(&b[2]).partial_cmp(&num(&a[2])).unwrap_or(std::cmp::Ordering::Equal));
+    model_rows.sort_by(|a, b| {
+        num(&b[2])
+            .partial_cmp(&num(&a[2]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let mut by_provider: HashMap<String, (i64, f64)> = HashMap::new();
     let mut provider_order: Vec<String> = Vec::new();
@@ -400,7 +414,9 @@ pub fn query_cline_stats(
     }
     let mut sessions: Vec<Value> = Vec::new();
     for sid in &session_order {
-        let Some(v) = by_session.get(sid) else { continue };
+        let Some(v) = by_session.get(sid) else {
+            continue;
+        };
         let title = if !v.prompt.is_empty() {
             v.prompt.chars().take(80).collect::<String>()
         } else {
@@ -423,7 +439,11 @@ pub fn query_cline_stats(
             "tokens_total": v.total,
         }));
     }
-    sessions.sort_by(|a, b| num(&b["time_created"]).partial_cmp(&num(&a["time_created"])).unwrap_or(std::cmp::Ordering::Equal));
+    sessions.sort_by(|a, b| {
+        num(&b["time_created"])
+            .partial_cmp(&num(&a["time_created"]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     #[derive(Default)]
     struct Day {
@@ -488,7 +508,11 @@ pub fn query_cline_stats(
         msg_time(b.ts)
             .partial_cmp(&msg_time(a.ts))
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| b.at.as_deref().unwrap_or("").cmp(a.at.as_deref().unwrap_or("")))
+            .then_with(|| {
+                b.at.as_deref()
+                    .unwrap_or("")
+                    .cmp(a.at.as_deref().unwrap_or(""))
+            })
     });
     recent.truncate(MAX_CLINE_ROWS);
     let recent_rows: Vec<Value> = recent
@@ -550,7 +574,11 @@ pub fn query_cline_stats(
             reqs
         ]));
     }
-    c_commit_rows.sort_by(|a, b| num(&b[7]).partial_cmp(&num(&a[7])).unwrap_or(std::cmp::Ordering::Equal));
+    c_commit_rows.sort_by(|a, b| {
+        num(&b[7])
+            .partial_cmp(&num(&a[7]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     c_commit_rows.truncate(MAX_COMMIT_ROWS);
 
     let totals = json!({
@@ -655,7 +683,11 @@ pub fn query_cline_stats(
         .filter_map(|k| by_provider.get(k).map(|v| (k, v)))
         .map(|(k, (reqs, toks))| json!([k, reqs, py_round(*toks, 1)]))
         .collect();
-    providers.sort_by(|a, b| num(&b[2]).partial_cmp(&num(&a[2])).unwrap_or(std::cmp::Ordering::Equal));
+    providers.sort_by(|a, b| {
+        num(&b[2])
+            .partial_cmp(&num(&a[2]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let hours: Vec<Value> = (0..24).map(|h| json!(hour_reqs[h])).collect();
     let range = if day_entries.is_empty() {
@@ -664,7 +696,9 @@ pub fn query_cline_stats(
         format!(
             "{} → {}",
             day_entries[0]["date"].as_str().unwrap_or(""),
-            day_entries[day_entries.len() - 1]["date"].as_str().unwrap_or("")
+            day_entries[day_entries.len() - 1]["date"]
+                .as_str()
+                .unwrap_or("")
         )
     };
 

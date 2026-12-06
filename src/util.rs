@@ -87,7 +87,6 @@ pub fn day_from_ms(ms: i64) -> Option<String> {
         .map(|dt| dt.format("%Y-%m-%d").to_string())
 }
 
-
 /// Parse the loose ISO timestamps used by Codex Router / Cline.
 /// Returns local date, local hour and epoch seconds.
 pub fn parse_iso_local(s: &str) -> (Option<String>, Option<i64>, f64) {
@@ -168,7 +167,11 @@ pub fn pad_activity(days: &[Value]) -> Vec<Value> {
         }
     }
     for slot in window.iter_mut() {
-        let date = slot.get("date").and_then(Value::as_str).unwrap_or("").to_string();
+        let date = slot
+            .get("date")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let Some(entry) = by_date.get(&date) else {
             continue;
         };
@@ -357,7 +360,7 @@ pub fn format_int_comma(n: f64) -> String {
     let digits = v.abs().to_string();
     let mut out = String::new();
     for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);

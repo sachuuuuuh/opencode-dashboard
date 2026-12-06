@@ -189,7 +189,8 @@ pub fn tui_token_split(stats: &Value) -> Split {
         }
         recovered.total = get_num(rec, "tokens_total");
         if recovered.total <= 0.0 {
-            recovered.total = recovered.input + recovered.output + recovered.reasoning + recovered.cache;
+            recovered.total =
+                recovered.input + recovered.output + recovered.reasoning + recovered.cache;
         }
     }
     let mut recorded = Buckets::default();
@@ -197,7 +198,8 @@ pub fn tui_token_split(stats: &Value) -> Split {
         recorded.input = get_num(totals, "tokens_input");
         recorded.output = get_num(totals, "tokens_output");
         recorded.reasoning = get_num(totals, "tokens_reasoning");
-        recorded.cache = get_num(totals, "tokens_cache_read") + get_num(totals, "tokens_cache_write");
+        recorded.cache =
+            get_num(totals, "tokens_cache_read") + get_num(totals, "tokens_cache_write");
         recorded.cost = get_num(totals, "cost");
         let has_recorded_total = totals.contains_key("tokens_total_recorded");
         recorded.total = if has_recorded_total {
@@ -224,10 +226,7 @@ pub fn tui_token_split(stats: &Value) -> Split {
 }
 
 fn row_name(row: &Value) -> String {
-    row.get(0)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
+    row.get(0).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
 pub fn tui_recovered_badge(row: &Value) -> bool {
@@ -454,7 +453,11 @@ pub fn tui_wrap(text: &str, width: usize) -> Vec<String> {
                     lines.push(std::mem::take(&mut cur));
                 }
                 lines.push(word.chars().take(width).collect());
-                word = &word[word.char_indices().nth(width).map(|(i, _)| i).unwrap_or(word.len())..];
+                word = &word[word
+                    .char_indices()
+                    .nth(width)
+                    .map(|(i, _)| i)
+                    .unwrap_or(word.len())..];
             }
             let clen = cur.chars().count();
             let wlen = word.chars().count();
@@ -551,7 +554,12 @@ pub struct Forecast {
     pub ok: bool,
 }
 
-pub fn tui_forecast(rows: &Value, window: i64, horizon: i64, today_opt: Option<NaiveDate>) -> Forecast {
+pub fn tui_forecast(
+    rows: &Value,
+    window: i64,
+    horizon: i64,
+    today_opt: Option<NaiveDate>,
+) -> Forecast {
     let mut out = Forecast {
         window: window.max(0),
         horizon: horizon.max(0),
@@ -659,7 +667,9 @@ pub fn tui_insight_rows(stats: &Value) -> Vec<InsightRow> {
     }
     if let Some(cards) = stats.get("insight_cards").and_then(Value::as_array) {
         for card in cards {
-            let Some(card) = card.as_object() else { continue };
+            let Some(card) = card.as_object() else {
+                continue;
+            };
             let title = card.get("title").filter(|v| !v.is_null());
             let value = card.get("value").filter(|v| !v.is_null());
             let detail = card.get("detail").filter(|v| !v.is_null());
@@ -769,7 +779,13 @@ impl Screen {
         Screen {
             w,
             h,
-            cells: vec![Cell { ch: ' ', style: blank }; (w.max(0) * h.max(0)) as usize],
+            cells: vec![
+                Cell {
+                    ch: ' ',
+                    style: blank
+                };
+                (w.max(0) * h.max(0)) as usize
+            ],
         }
     }
 
@@ -803,13 +819,33 @@ impl Screen {
         }
     }
 
-    pub fn box_(&mut self, y: i64, x: i64, hh: i64, ww: i64, title: &str, border: St, title_style: St) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn box_(
+        &mut self,
+        y: i64,
+        x: i64,
+        hh: i64,
+        ww: i64,
+        title: &str,
+        border: St,
+        title_style: St,
+    ) {
         if hh < 2 || ww < 2 {
             return;
         }
         let g = glyphs();
-        self.put(y, x, &format!("{}{}{}", g.tl, g.h.repeat((ww - 2).max(0) as usize), g.tr), border);
-        self.put(y + hh - 1, x, &format!("{}{}{}", g.bl, g.h.repeat((ww - 2).max(0) as usize), g.br), border);
+        self.put(
+            y,
+            x,
+            &format!("{}{}{}", g.tl, g.h.repeat((ww - 2).max(0) as usize), g.tr),
+            border,
+        );
+        self.put(
+            y + hh - 1,
+            x,
+            &format!("{}{}{}", g.bl, g.h.repeat((ww - 2).max(0) as usize), g.br),
+            border,
+        );
         for i in 1..hh - 1 {
             self.put(y + i, x, g.v, border);
             self.put(y + i, x + ww - 1, g.v, border);
@@ -1059,7 +1095,11 @@ pub fn tui_layout(w: i64, h: i64) -> Layout {
     layout.mode = mode;
     layout.card_h = card_h;
 
-    let rows = if mode == "narrow" && n_cards == 4 { 2 } else { 1 };
+    let rows = if mode == "narrow" && n_cards == 4 {
+        2
+    } else {
+        1
+    };
     let per_row = if rows != 0 { n_cards / rows } else { n_cards };
     let gap = 1;
     let card_w = (content_w - gap * (per_row - 1)) / per_row;
@@ -1071,7 +1111,9 @@ pub fn tui_layout(w: i64, h: i64) -> Layout {
         }
         for c in 0..per_row {
             let cw = card_w + if c == per_row - 1 { rest } else { 0 };
-            layout.cards.push((yy, content_x + c * (card_w + gap), card_h, cw));
+            layout
+                .cards
+                .push((yy, content_x + c * (card_w + gap), card_h, cw));
         }
     }
     if let Some(last) = layout.cards.last() {
@@ -1100,7 +1142,7 @@ pub fn tui_layout(w: i64, h: i64) -> Layout {
         avail -= 1;
     }
     if mode == "wide" {
-        let mut mid_h = std::cmp::min(14, std::cmp::max(7, (avail * 45) / 100));
+        let mut mid_h = ((avail * 45) / 100).clamp(7, 14);
         if avail - mid_h - 1 < 3 {
             mid_h = std::cmp::max(5, avail - 4);
         }
@@ -1117,7 +1159,7 @@ pub fn tui_layout(w: i64, h: i64) -> Layout {
             layout.sessions = Some((y, content_x, bottom_h, content_w));
         }
     } else if mode == "medium" {
-        let mid_h = std::cmp::min(12, std::cmp::max(6, (avail * 45) / 100));
+        let mid_h = ((avail * 45) / 100).clamp(6, 12);
         let (chart, models) = side_by_side(y, mid_h, content_w, 0.55);
         layout.chart = Some(chart);
         layout.models = Some(models);
@@ -1128,14 +1170,14 @@ pub fn tui_layout(w: i64, h: i64) -> Layout {
         }
     } else if avail >= 15 {
         let budget = avail - 7;
-        let chart_h = std::cmp::min(8, std::cmp::max(4, (budget * 55) / 100));
-        let models_h = std::cmp::min(7, std::cmp::max(4, budget - chart_h));
+        let chart_h = ((budget * 55) / 100).clamp(4, 8);
+        let models_h = (budget - chart_h).clamp(4, 7);
         let sessions_h = avail - chart_h - models_h - 2;
         layout.chart = Some((y, content_x, chart_h, content_w));
         layout.models = Some((y + chart_h + 1, content_x, models_h, content_w));
         layout.sessions = Some((y + chart_h + models_h + 2, content_x, sessions_h, content_w));
     } else {
-        let chart_h = std::cmp::min(6, std::cmp::max(4, avail / 3));
+        let chart_h = (avail / 3).clamp(4, 6);
         let sessions_h = avail - chart_h - 1;
         layout.chart = Some((y, content_x, chart_h, content_w));
         if sessions_h >= 4 {
@@ -1432,7 +1474,8 @@ impl Tui {
             return;
         }
         if let Some(app) = self.app.take() {
-            app.keep_alive.store(false, std::sync::atomic::Ordering::SeqCst);
+            app.keep_alive
+                .store(false, std::sync::atomic::Ordering::SeqCst);
             app.shutdown();
         }
         if let Some(handle) = self.server_handle.take() {
@@ -1446,7 +1489,10 @@ impl Tui {
         self.stop_server();
         self.start_server(0);
         if self.app.is_some() {
-            self.set_status(format!("server restarted at {}", self.url.clone().unwrap_or_default()));
+            self.set_status(format!(
+                "server restarted at {}",
+                self.url.clone().unwrap_or_default()
+            ));
         }
     }
 
@@ -1479,7 +1525,11 @@ impl Tui {
         self.save_server_prefs();
         self.set_status(format!(
             "server auto-start {}",
-            if self.auto_start { "enabled" } else { "disabled" }
+            if self.auto_start {
+                "enabled"
+            } else {
+                "disabled"
+            }
         ));
     }
 
@@ -1623,10 +1673,7 @@ impl Tui {
             let rec_json = s.get("records").cloned().unwrap_or(Value::Null);
             let streaks = rec_json.get("streaks").cloned().unwrap_or(Value::Null);
             let big = rec_json.get("biggest_day").cloned().unwrap_or(Value::Null);
-            let free_n = tui_free_model_count(
-                s.get("models").unwrap_or(&Value::Null),
-                7,
-            );
+            let free_n = tui_free_model_count(s.get("models").unwrap_or(&Value::Null), 7);
             let today = tui_today_totals(s);
             let mut today_card = card("Today (recorded)", fmt_compact(today.tokens_total), "mag");
             today_card.details = details(&[
@@ -1680,12 +1727,15 @@ impl Tui {
                         .unwrap_or("—")
                         .to_string(),
                 ),
-                (
-                    "best day tokens",
-                    fmt_compact(get_num_obj(&big, "total")),
-                ),
+                ("best day tokens", fmt_compact(get_num_obj(&big, "total"))),
             ]);
-            return vec![today_card, tokens_card, sessions_card, cost_card, activity_card];
+            return vec![
+                today_card,
+                tokens_card,
+                sessions_card,
+                cost_card,
+                activity_card,
+            ];
         }
         if tab == 1 {
             let Some(r) = &self.r else {
@@ -1743,10 +1793,7 @@ impl Tui {
                 .unwrap_or("—");
             whatif_card.details = details(&[
                 ("requests", p.messages.to_string()),
-                (
-                    "top model",
-                    tui_fit(&router_short(top_name), 18, ell),
-                ),
+                ("top model", tui_fit(&router_short(top_name), 18, ell)),
                 (
                     "avg / req",
                     fmt_compact(if p.messages != 0 {
@@ -1866,11 +1913,19 @@ impl Tui {
             0 => vec![
                 {
                     let t = get_str(obj, "title");
-                    if t.is_empty() { "(untitled)".to_string() } else { t.to_string() }
+                    if t.is_empty() {
+                        "(untitled)".to_string()
+                    } else {
+                        t.to_string()
+                    }
                 },
                 {
                     let m = router_short(get_str(obj, "model"));
-                    if m.is_empty() { "—".to_string() } else { m }
+                    if m.is_empty() {
+                        "—".to_string()
+                    } else {
+                        m
+                    }
                 },
                 fmt_compact(get_num(obj, "tokens_total")),
                 (get_num(obj, "msgs") as i64).to_string(),
@@ -1885,7 +1940,11 @@ impl Tui {
                     at.chars().skip(n.saturating_sub(8)).collect::<String>()
                 };
                 vec![
-                    if hhmm.is_empty() { "—".to_string() } else { hhmm },
+                    if hhmm.is_empty() {
+                        "—".to_string()
+                    } else {
+                        hhmm
+                    },
                     router_short(get_str(obj, "model")),
                     if truthy(obj.get("ok").unwrap_or(&Value::Null)) {
                         "ok".to_string()
@@ -1930,7 +1989,10 @@ impl Tui {
         let sid = row.get("id").and_then(Value::as_str).unwrap_or("");
         let mut m = Modal::new("session", "Session detail");
         let g = glyphs();
-        m.line(LineKind::H, format!("session {}", sid.chars().take(20).collect::<String>()));
+        m.line(
+            LineKind::H,
+            format!("session {}", sid.chars().take(20).collect::<String>()),
+        );
         m.line(
             LineKind::T,
             row.get("title")
@@ -1944,7 +2006,9 @@ impl Tui {
                 "{} {} agent {} {} {}",
                 router_short(row.get("model").and_then(Value::as_str).unwrap_or("")),
                 g.mid,
-                row.get("agent").and_then(Value::as_str).unwrap_or("default"),
+                row.get("agent")
+                    .and_then(Value::as_str)
+                    .unwrap_or("default"),
                 g.mid,
                 row.get("worktree").and_then(Value::as_str).unwrap_or("—")
             ),
@@ -1971,7 +2035,10 @@ impl Tui {
                 fmt_compact(get_num_obj(row, "tokens_cache"))
             ),
         );
-        m.line(LineKind::D, format!("cost {}", tui_fmt_cost(get_num_obj(row, "cost"))));
+        m.line(
+            LineKind::D,
+            format!("cost {}", tui_fmt_cost(get_num_obj(row, "cost"))),
+        );
         if let Some(files) = self
             .s
             .as_ref()
@@ -2116,12 +2183,18 @@ impl Tui {
     }
 
     fn help_modal(&self) -> Modal {
-        let web = self.url.clone().unwrap_or_else(|| "unavailable (server off)".to_string());
+        let web = self
+            .url
+            .clone()
+            .unwrap_or_else(|| "unavailable (server off)".to_string());
         let bindings = [
             ("q", "quit the TUI"),
             ("r", "refresh all data (clears caches)"),
             ("o / w", &format!("open the web UI: {web}")),
-            ("1-9 visible tabs", "switch tabs (tab/left/right also cycle)"),
+            (
+                "1-9 visible tabs",
+                "switch tabs (tab/left/right also cycle)",
+            ),
             ("up/down, j/k", "move selection in lists"),
             ("enter", "open the detail modal"),
             ("/ then enter", "filter sessions (esc cancels)"),
@@ -2141,7 +2214,10 @@ impl Tui {
             ("a", "toggle server auto-start on launch"),
         ];
         let mouse = [
-            ("click", "tabs, footer buttons, list rows and modal controls"),
+            (
+                "click",
+                "tabs, footer buttons, list rows and modal controls",
+            ),
             ("double-click", "open the detail view for a list row"),
             ("wheel", "scroll lists and modals"),
             ("click outside", "close an open modal"),
@@ -2179,7 +2255,11 @@ impl Tui {
             m.line(LineKind::Blank, "");
             m.line(
                 LineKind::K,
-                if self.server_running() { "running" } else { "stopped" },
+                if self.server_running() {
+                    "running"
+                } else {
+                    "stopped"
+                },
             );
             m.line(
                 LineKind::D,
@@ -2193,7 +2273,11 @@ impl Tui {
                 LineKind::D,
                 format!(
                     "    auto    {}",
-                    if self.auto_start { "enabled" } else { "disabled" }
+                    if self.auto_start {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    }
                 ),
             );
             m.line(LineKind::Blank, "");
@@ -2282,7 +2366,13 @@ fn pad_right(s: &str, w: usize) -> String {
 }
 
 impl Tui {
-    fn draw_cards(&self, scr: &mut Screen, rects: &[(i64, i64, i64, i64)], cards: &[Card], pal: &Palette) {
+    fn draw_cards(
+        &self,
+        scr: &mut Screen,
+        rects: &[(i64, i64, i64, i64)],
+        cards: &[Card],
+        pal: &Palette,
+    ) {
         let g = glyphs();
         for (rect, card) in rects.iter().zip(cards.iter()) {
             let (y, x, hh, ww) = *rect;
@@ -2302,7 +2392,12 @@ impl Tui {
                 let sub = tui_fit(sub, iw as usize, g.ell);
                 scr.put(yy, ix, &value_txt, value_attr);
                 if value_txt.chars().count() + 1 + sub.chars().count() <= iw as usize {
-                    scr.put(yy, ix + iw - sub.chars().count() as i64, &sub, pal.key(card.subvalue_key).bold());
+                    scr.put(
+                        yy,
+                        ix + iw - sub.chars().count() as i64,
+                        &sub,
+                        pal.key(card.subvalue_key).bold(),
+                    );
                 }
             } else {
                 scr.put(yy, ix, &value_txt, value_attr);
@@ -2313,7 +2408,7 @@ impl Tui {
                 let total = if total == 0.0 { 1.0 } else { total };
                 let mut bx = ix;
                 for (key, frac) in &card.bar {
-                    let seg = py_round_int((*frac).max(0.0) / total * iw as f64) as i64;
+                    let seg = py_round_int((*frac).max(0.0) / total * iw as f64);
                     if seg <= 0 || bx >= ix + iw {
                         continue;
                     }
@@ -2345,7 +2440,14 @@ impl Tui {
         }
     }
 
-    fn draw_chart(&self, scr: &mut Screen, rect: (i64, i64, i64, i64), rows: &[Value], pal: &Palette, range_label: &str) {
+    fn draw_chart(
+        &self,
+        scr: &mut Screen,
+        rect: (i64, i64, i64, i64),
+        rows: &[Value],
+        pal: &Palette,
+        range_label: &str,
+    ) {
         let g = glyphs();
         let (y, x, hh, ww) = rect;
         scr.box_(
@@ -2366,7 +2468,12 @@ impl Tui {
         let mut dates = Vec::new();
         for d in rows {
             let Some(obj) = d.as_object() else { continue };
-            vals.push(get_num(obj, "ti") + get_num(obj, "to") + get_num(obj, "tr") + get_num(obj, "cache"));
+            vals.push(
+                get_num(obj, "ti")
+                    + get_num(obj, "to")
+                    + get_num(obj, "tr")
+                    + get_num(obj, "cache"),
+            );
             dates.push(get_str(obj, "date").to_string());
         }
         if vals.is_empty() {
@@ -2447,7 +2554,15 @@ impl Tui {
         }
     }
 
-    fn draw_models(&self, scr: &mut Screen, rect: (i64, i64, i64, i64), models: &Value, pal: &Palette, cost_idx: usize, recovered: f64) {
+    fn draw_models(
+        &self,
+        scr: &mut Screen,
+        rect: (i64, i64, i64, i64),
+        models: &Value,
+        pal: &Palette,
+        cost_idx: usize,
+        recovered: f64,
+    ) {
         let g = glyphs();
         let (y, x, hh, ww) = rect;
         scr.box_(
@@ -2474,7 +2589,11 @@ impl Tui {
                 scr.put(
                     y + 2,
                     ix,
-                    &tui_fit(&format!("+ rec {} (metadata)", fmt_compact(recovered)), iw as usize, g.ell),
+                    &tui_fit(
+                        &format!("+ rec {} (metadata)", fmt_compact(recovered)),
+                        iw as usize,
+                        g.ell,
+                    ),
                     pal.warn.bold(),
                 );
             }
@@ -2496,20 +2615,33 @@ impl Tui {
             .max(1.0);
         let show_cost = iw >= 40;
         let badge_w = 5;
-        let tail_w = if show_cost { 7 + 2 + 7 + 2 + badge_w } else { 7 + 2 + badge_w };
+        let tail_w = if show_cost {
+            7 + 2 + 7 + 2 + badge_w
+        } else {
+            7 + 2 + badge_w
+        };
         let tail_x = ix + std::cmp::max(0, iw - tail_w);
         let name_space = std::cmp::max(6, tail_x - ix - 1);
-        let bar_w = std::cmp::min(16, std::cmp::max(0, name_space - 16));
+        let bar_w = (name_space - 16).clamp(0, 16);
         let name_w = std::cmp::max(6, name_space - if bar_w > 0 { bar_w + 1 } else { 0 });
-        scr.put(y + 1, ix, &tui_fit("model", name_w as usize, g.ell), pal.muted);
+        scr.put(
+            y + 1,
+            ix,
+            &tui_fit("model", name_w as usize, g.ell),
+            pal.muted,
+        );
         if show_cost {
-            scr.put(y + 1, tail_x, &format!("{}  {}", pad_left("tokens", 7), pad_left("cost", 7)), pal.muted);
+            scr.put(
+                y + 1,
+                tail_x,
+                &format!("{}  {}", pad_left("tokens", 7), pad_left("cost", 7)),
+                pal.muted,
+            );
         } else {
             scr.put(y + 1, tail_x, &pad_left("tokens", 7), pal.muted);
         }
         let shown = rows.len().min(visible as usize);
-        for i in 0..shown {
-            let m = &rows[i];
+        for (i, m) in rows.iter().take(shown).enumerate() {
             let yy = y + 2 + i as i64;
             if yy > y + hh - 2 {
                 break;
@@ -2532,16 +2664,38 @@ impl Tui {
                 scr.put(yy, ix + name_w + 1, &g.bar.repeat(filled as usize), attr);
             }
             if show_cost {
-                let num_txt = format!("{}  {}  ", pad_left(&fmt_compact(tot), 7), pad_left(&tui_fit(&tui_fmt_cost(cost), 7, g.ell), 7));
+                let num_txt = format!(
+                    "{}  {}  ",
+                    pad_left(&fmt_compact(tot), 7),
+                    pad_left(&tui_fit(&tui_fmt_cost(cost), 7, g.ell), 7)
+                );
                 scr.put(yy, tail_x, &num_txt, pal.muted);
                 if !badge.is_empty() {
-                    let attr = if badge == "recovered" { pal.warn.bold() } else { pal.good.bold() };
-                    scr.put(yy, tail_x + num_txt.chars().count() as i64, &pad_right(badge, badge_w as usize), attr);
+                    let attr = if badge == "recovered" {
+                        pal.warn.bold()
+                    } else {
+                        pal.good.bold()
+                    };
+                    scr.put(
+                        yy,
+                        tail_x + num_txt.chars().count() as i64,
+                        &pad_right(badge, badge_w as usize),
+                        attr,
+                    );
                 }
             } else {
-                scr.put(yy, tail_x, &format!("{}  ", pad_left(&fmt_compact(tot), 7)), pal.dim.bold());
+                scr.put(
+                    yy,
+                    tail_x,
+                    &format!("{}  ", pad_left(&fmt_compact(tot), 7)),
+                    pal.dim.bold(),
+                );
                 if !badge.is_empty() {
-                    let attr = if badge == "recovered" { pal.warn.bold() } else { pal.good.bold() };
+                    let attr = if badge == "recovered" {
+                        pal.warn.bold()
+                    } else {
+                        pal.good.bold()
+                    };
                     scr.put(yy, tail_x + 9, &pad_right(badge, badge_w as usize), attr);
                 }
             }
@@ -2550,12 +2704,27 @@ impl Tui {
         if !footer.is_empty() {
             let fy = y + 2 + shown as i64;
             if fy <= y + hh - 2 {
-                scr.put(fy, ix, &tui_fit(&footer, iw as usize, g.ell), pal.warn.bold());
+                scr.put(
+                    fy,
+                    ix,
+                    &tui_fit(&footer, iw as usize, g.ell),
+                    pal.warn.bold(),
+                );
             }
         }
     }
 
-    fn draw_heatmap(&self, scr: &mut Screen, y: i64, x: i64, iw: i64, hh: i64, activity: &Value, pal: &Palette) -> i64 {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_heatmap(
+        &self,
+        scr: &mut Screen,
+        y: i64,
+        x: i64,
+        iw: i64,
+        hh: i64,
+        activity: &Value,
+        pal: &Palette,
+    ) -> i64 {
         let Some(slots) = activity.as_array() else {
             return 0;
         };
@@ -2602,7 +2771,10 @@ impl Tui {
                     None => scr.put(cy, cx, g.heat[0], pal.muted),
                     Some(s) => {
                         let v = if let Some(o) = s.as_object() {
-                            get_num(o, "ti") + get_num(o, "to") + get_num(o, "tr") + get_num(o, "cache")
+                            get_num(o, "ti")
+                                + get_num(o, "to")
+                                + get_num(o, "tr")
+                                + get_num(o, "cache")
                         } else {
                             0.0
                         };
@@ -2649,7 +2821,14 @@ impl Tui {
         used
     }
 
-    fn draw_records(&self, scr: &mut Screen, rect: (i64, i64, i64, i64), records: &Value, activity: &Value, pal: &Palette) {
+    fn draw_records(
+        &self,
+        scr: &mut Screen,
+        rect: (i64, i64, i64, i64),
+        records: &Value,
+        activity: &Value,
+        pal: &Palette,
+    ) {
         let g = glyphs();
         let (y, x, hh, ww) = rect;
         scr.box_(
@@ -2699,8 +2878,14 @@ impl Tui {
             ));
         }
         let st = records.get("streaks").cloned().unwrap_or(Value::Null);
-        lines.push(("streak now", format!("{}d", get_num_obj(&st, "current") as i64)));
-        lines.push(("streak best", format!("{}d", get_num_obj(&st, "longest") as i64)));
+        lines.push((
+            "streak now",
+            format!("{}d", get_num_obj(&st, "current") as i64),
+        ));
+        lines.push((
+            "streak best",
+            format!("{}d", get_num_obj(&st, "longest") as i64),
+        ));
         for (label, value) in lines {
             if yy > y + hh - 2 {
                 break;
@@ -2709,7 +2894,11 @@ impl Tui {
             scr.put(
                 yy,
                 ix,
-                &tui_fit(label, std::cmp::max(4, iw - val.chars().count() as i64 - 1) as usize, g.ell),
+                &tui_fit(
+                    label,
+                    std::cmp::max(4, iw - val.chars().count() as i64 - 1) as usize,
+                    g.ell,
+                ),
                 pal.muted,
             );
             scr.put(
@@ -2722,10 +2911,20 @@ impl Tui {
         }
     }
 
-    fn draw_side_panel(&self, scr: &mut Screen, rect: (i64, i64, i64, i64), tab: usize, pal: &Palette) {
+    fn draw_side_panel(
+        &self,
+        scr: &mut Screen,
+        rect: (i64, i64, i64, i64),
+        tab: usize,
+        pal: &Palette,
+    ) {
         let g = glyphs();
         let (y, x, hh, ww) = rect;
-        let payload = if tab == 1 { self.r.as_deref() } else { self.c.as_deref() };
+        let payload = if tab == 1 {
+            self.r.as_deref()
+        } else {
+            self.c.as_deref()
+        };
         let title = if tab == 1 { "Rate limits" } else { "Providers" };
         scr.box_(
             y,
@@ -2851,7 +3050,14 @@ impl Tui {
         }
     }
 
-    fn draw_table(&mut self, scr: &mut Screen, rect: (i64, i64, i64, i64), tab: usize, rows: &[Value], pal: &Palette) {
+    fn draw_table(
+        &mut self,
+        scr: &mut Screen,
+        rect: (i64, i64, i64, i64),
+        tab: usize,
+        rows: &[Value],
+        pal: &Palette,
+    ) {
         let g = glyphs();
         let (title, mut cols) = self.table_spec(tab);
         let (y, x, hh, ww) = rect;
@@ -2862,7 +3068,11 @@ impl Tui {
         }
         let ix = x + 1;
         let marker_w = 2;
-        let fixed: i64 = cols.iter().filter(|(_, w, _)| *w > 0).map(|(_, w, _)| *w).sum();
+        let fixed: i64 = cols
+            .iter()
+            .filter(|(_, w, _)| *w > 0)
+            .map(|(_, w, _)| *w)
+            .sum();
         let flex_n = cols.iter().filter(|(_, w, _)| *w < 0).count() as i64;
         let gaps = cols.len() as i64 - 1;
         let flex_w = if flex_n > 0 {
@@ -2899,7 +3109,11 @@ impl Tui {
         let mut cx = ix + marker_w;
         for ((name, _, align), wd) in cols.iter().zip(widths.iter()) {
             let txt = tui_fit(&name.to_uppercase(), *wd as usize, g.ell);
-            let txt = if *align == 'r' { pad_left(&txt, *wd as usize) } else { pad_right(&txt, *wd as usize) };
+            let txt = if *align == 'r' {
+                pad_left(&txt, *wd as usize)
+            } else {
+                pad_right(&txt, *wd as usize)
+            };
             scr.put(hdr_y, cx, &txt, pal.muted);
             cx += wd + 1;
         }
@@ -2917,14 +3131,27 @@ impl Tui {
             if selected {
                 scr.put(ry, ix, &" ".repeat(iw as usize), pal.sel);
             }
-            let marker = if selected { format!("{} ", g.arrow) } else { "  ".to_string() };
-            scr.put(ry, ix, &marker, if selected { pal.sel.bold() } else { pal.muted });
+            let marker = if selected {
+                format!("{} ", g.arrow)
+            } else {
+                "  ".to_string()
+            };
+            scr.put(
+                ry,
+                ix,
+                &marker,
+                if selected { pal.sel.bold() } else { pal.muted },
+            );
             let cells = self.table_cells(tab, &rows[idx as usize]);
             let mut cx = ix + marker_w;
             for (j, wd) in widths.iter().enumerate() {
                 let txt = cells.get(j).cloned().unwrap_or_default();
                 let txt = tui_fit(&txt, *wd as usize, g.ell);
-                let txt = if cols[j].2 == 'r' { pad_left(&txt, *wd as usize) } else { pad_right(&txt, *wd as usize) };
+                let txt = if cols[j].2 == 'r' {
+                    pad_left(&txt, *wd as usize)
+                } else {
+                    pad_right(&txt, *wd as usize)
+                };
                 let attr = if selected {
                     pal.sel
                 } else if j == 0 {
@@ -3018,7 +3245,10 @@ impl Tui {
         ];
         let shown: Vec<&(&str, &str, Option<Period>, &str)> =
             entries.iter().filter(|e| self.visible.get(e.1)).collect();
-        let total: f64 = shown.iter().map(|e| e.2.map(|p| p.tokens_total).unwrap_or(0.0)).sum();
+        let total: f64 = shown
+            .iter()
+            .map(|e| e.2.map(|p| p.tokens_total).unwrap_or(0.0))
+            .sum();
         let today_total: f64 = shown
             .iter()
             .map(|e| {
@@ -3032,14 +3262,30 @@ impl Tui {
                     .unwrap_or(0.0)
             })
             .sum();
-        scr.put(y + 1, ix, &format!("TOTAL recorded {}", fmt_compact(total)), pal.mag.bold());
-        scr.put(y + 1, ix + 24, &format!("range {rng}   today {}", fmt_compact(today_total)), pal.muted);
+        scr.put(
+            y + 1,
+            ix,
+            &format!("TOTAL recorded {}", fmt_compact(total)),
+            pal.mag.bold(),
+        );
+        scr.put(
+            y + 1,
+            ix + 24,
+            &format!("range {rng}   today {}", fmt_compact(today_total)),
+            pal.muted,
+        );
         scr.put(
             y + 2,
             ix,
             &shown
                 .iter()
-                .map(|e| format!("{} {}", e.0, fmt_compact(e.2.map(|p| p.tokens_total).unwrap_or(0.0))))
+                .map(|e| {
+                    format!(
+                        "{} {}",
+                        e.0,
+                        fmt_compact(e.2.map(|p| p.tokens_total).unwrap_or(0.0))
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("   "),
             pal.dim,
@@ -3124,7 +3370,19 @@ impl Tui {
         }
     }
 
-    fn compact_kv(&self, scr: &mut Screen, ix: i64, iw: i64, bottom: i64, yy: i64, label: &str, value: &str, attr: St, pal: &Palette) {
+    #[allow(clippy::too_many_arguments)]
+    fn compact_kv(
+        &self,
+        scr: &mut Screen,
+        ix: i64,
+        iw: i64,
+        bottom: i64,
+        yy: i64,
+        label: &str,
+        value: &str,
+        attr: St,
+        pal: &Palette,
+    ) {
         if yy > bottom {
             return;
         }
@@ -3135,7 +3393,18 @@ impl Tui {
         scr.put(yy, ix + std::cmp::max(0, iw - clen(&val)), &val, attr);
     }
 
-    fn compact_spark(&self, scr: &mut Screen, yy: i64, ix: i64, iw: i64, bottom: i64, source: Option<&Value>, days: i64, pal: &Palette) {
+    #[allow(clippy::too_many_arguments)]
+    fn compact_spark(
+        &self,
+        scr: &mut Screen,
+        yy: i64,
+        ix: i64,
+        iw: i64,
+        bottom: i64,
+        source: Option<&Value>,
+        days: i64,
+        pal: &Palette,
+    ) {
         if yy > bottom {
             return;
         }
@@ -3174,7 +3443,18 @@ impl Tui {
         }
     }
 
-    fn compact_top_model(&self, scr: &mut Screen, ix: i64, iw: i64, bottom: i64, yy: i64, models: &Value, cost_idx: usize, pal: &Palette) {
+    #[allow(clippy::too_many_arguments)]
+    fn compact_top_model(
+        &self,
+        scr: &mut Screen,
+        ix: i64,
+        iw: i64,
+        bottom: i64,
+        yy: i64,
+        models: &Value,
+        cost_idx: usize,
+        pal: &Palette,
+    ) {
         if yy > bottom {
             return;
         }
@@ -3187,11 +3467,19 @@ impl Tui {
         scr.put(
             yy,
             ix + 10,
-            &tui_fit(m.get(0).and_then(Value::as_str).unwrap_or(""), std::cmp::max(6, room) as usize, g.ell),
+            &tui_fit(
+                m.get(0).and_then(Value::as_str).unwrap_or(""),
+                std::cmp::max(6, room) as usize,
+                g.ell,
+            ),
             pal.dim,
         );
         if !badge.is_empty() {
-            let attr = if badge == "recovered" { pal.warn.bold() } else { pal.good.bold() };
+            let attr = if badge == "recovered" {
+                pal.warn.bold()
+            } else {
+                pal.good.bold()
+            };
             scr.put(yy, ix + iw - clen(badge), badge, attr);
         }
     }
@@ -3213,9 +3501,21 @@ impl Tui {
             let mut lines: Vec<(String, String, &'static str)> = Vec::new();
             if tab == 3 {
                 let vis = &self.visible;
-                let oc = if vis.opencode { period(self.s.as_deref()).tokens_total } else { 0.0 };
-                let rx = if vis.router { period(self.r.as_deref()).tokens_total } else { 0.0 };
-                let cn = if vis.cline { period(self.c.as_deref()).tokens_total } else { 0.0 };
+                let oc = if vis.opencode {
+                    period(self.s.as_deref()).tokens_total
+                } else {
+                    0.0
+                };
+                let rx = if vis.router {
+                    period(self.r.as_deref()).tokens_total
+                } else {
+                    0.0
+                };
+                let cn = if vis.cline {
+                    period(self.c.as_deref()).tokens_total
+                } else {
+                    0.0
+                };
                 let today: f64 = [
                     ("opencode", self.s.as_deref()),
                     ("router", self.r.as_deref()),
@@ -3223,7 +3523,11 @@ impl Tui {
                 ]
                 .iter()
                 .filter(|(k, _)| vis.get(k))
-                .map(|(_, src)| src.map(tui_today_totals).map(|t| t.tokens_total).unwrap_or(0.0))
+                .map(|(_, src)| {
+                    src.map(tui_today_totals)
+                        .map(|t| t.tokens_total)
+                        .unwrap_or(0.0)
+                })
                 .sum();
                 lines.push(("TOTAL".to_string(), fmt_compact(oc + rx + cn), "mag"));
                 if vis.opencode {
@@ -3240,7 +3544,11 @@ impl Tui {
                     if let Some(s) = &self.s {
                         let split = tui_token_split(s);
                         if split.has_recovered {
-                            lines.push(("Recovered".to_string(), fmt_compact(split.recovered.total), "warn"));
+                            lines.push((
+                                "Recovered".to_string(),
+                                fmt_compact(split.recovered.total),
+                                "warn",
+                            ));
                         }
                     }
                 }
@@ -3255,7 +3563,11 @@ impl Tui {
                     if let Some(payload) = payload {
                         let split = tui_token_split(payload);
                         if split.has_recovered {
-                            lines.push(("Recovered".to_string(), fmt_compact(split.recovered.total), "warn"));
+                            lines.push((
+                                "Recovered".to_string(),
+                                fmt_compact(split.recovered.total),
+                                "warn",
+                            ));
                         }
                     }
                 }
@@ -3266,13 +3578,23 @@ impl Tui {
                     break;
                 }
                 scr.put(yy, 2, &pad_right(&label, 10), pal.muted);
-                scr.put(yy, 13, &tui_fit(&value, std::cmp::max(4, w - 15) as usize, g.ell), pal.key(key).bold());
+                scr.put(
+                    yy,
+                    13,
+                    &tui_fit(&value, std::cmp::max(4, w - 15) as usize, g.ell),
+                    pal.key(key).bold(),
+                );
                 yy += 1;
             }
             return;
         }
 
-        let title = format!("{} {} {}", names.get(tab).copied().unwrap_or(""), g.mid, rng);
+        let title = format!(
+            "{} {} {}",
+            names.get(tab).copied().unwrap_or(""),
+            g.mid,
+            rng
+        );
         scr.box_(3, 1, box_h, w - 2, &title, pal.border, pal.acc.bold());
         let ix = 3;
         let iw = w - 6;
@@ -3294,7 +3616,11 @@ impl Tui {
             let total: f64 = shown.iter().map(|e| period(e.2).tokens_total).sum();
             let today: f64 = shown
                 .iter()
-                .map(|e| e.2.map(tui_today_totals).map(|t| t.tokens_total).unwrap_or(0.0))
+                .map(|e| {
+                    e.2.map(tui_today_totals)
+                        .map(|t| t.tokens_total)
+                        .unwrap_or(0.0)
+                })
                 .sum();
             scr.put(y + 1, ix, &fmt_compact(total), pal.mag.bold());
             let denom = if total == 0.0 { 1.0 } else { total };
@@ -3309,10 +3635,30 @@ impl Tui {
             }
             let mut yy = y + 3;
             for e in &shown {
-                self.compact_kv(scr, ix, iw, bottom, yy, e.0, &fmt_compact(period(e.2).tokens_total), pal.key(e.3).bold(), pal);
+                self.compact_kv(
+                    scr,
+                    ix,
+                    iw,
+                    bottom,
+                    yy,
+                    e.0,
+                    &fmt_compact(period(e.2).tokens_total),
+                    pal.key(e.3).bold(),
+                    pal,
+                );
                 yy += 1;
             }
-            self.compact_kv(scr, ix, iw, bottom, yy, "today", &fmt_compact(today), pal.mag.bold(), pal);
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy,
+                "today",
+                &fmt_compact(today),
+                pal.mag.bold(),
+                pal,
+            );
             yy += 1;
             if vis.opencode {
                 if let Some(s) = &self.s {
@@ -3343,17 +3689,81 @@ impl Tui {
         } else {
             format!("{} sessions", p.sessions)
         };
-        scr.put(y + 1, ix + std::cmp::max(0, iw - clen(&sec)), &tui_fit(&sec, (iw / 2).max(0) as usize, g.ell), pal.muted);
+        scr.put(
+            y + 1,
+            ix + std::cmp::max(0, iw - clen(&sec)),
+            &tui_fit(&sec, (iw / 2).max(0) as usize, g.ell),
+            pal.muted,
+        );
         self.compact_spark(scr, y + 2, ix, iw, bottom, payload, days, pal);
         let yy = y + 3;
-        self.compact_kv(scr, ix, iw, bottom, yy, "today", &fmt_compact(today.tokens_total), pal.mag.bold(), pal);
+        self.compact_kv(
+            scr,
+            ix,
+            iw,
+            bottom,
+            yy,
+            "today",
+            &fmt_compact(today.tokens_total),
+            pal.mag.bold(),
+            pal,
+        );
         if tab == 0 {
-            self.compact_kv(scr, ix, iw, bottom, yy + 1, "input", &fmt_compact(p.ti), pal.dim.bold(), pal);
-            self.compact_kv(scr, ix, iw, bottom, yy + 2, "output", &fmt_compact(p.to), pal.dim.bold(), pal);
-            self.compact_kv(scr, ix, iw, bottom, yy + 3, "cache", &fmt_compact(p.cache), pal.dim.bold(), pal);
-            self.compact_kv(scr, ix, iw, bottom, yy + 4, "cost", &tui_fmt_cost(p.cost), pal.dim.bold(), pal);
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 1,
+                "input",
+                &fmt_compact(p.ti),
+                pal.dim.bold(),
+                pal,
+            );
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 2,
+                "output",
+                &fmt_compact(p.to),
+                pal.dim.bold(),
+                pal,
+            );
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 3,
+                "cache",
+                &fmt_compact(p.cache),
+                pal.dim.bold(),
+                pal,
+            );
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 4,
+                "cost",
+                &tui_fmt_cost(p.cost),
+                pal.dim.bold(),
+                pal,
+            );
             if let Some(payload) = payload {
-                self.compact_top_model(scr, ix, iw, bottom, yy + 5, payload.get("models").unwrap_or(&Value::Null), 7, pal);
+                self.compact_top_model(
+                    scr,
+                    ix,
+                    iw,
+                    bottom,
+                    yy + 5,
+                    payload.get("models").unwrap_or(&Value::Null),
+                    7,
+                    pal,
+                );
                 let split = tui_token_split(payload);
                 if split.has_recovered {
                     self.compact_kv(
@@ -3370,25 +3780,116 @@ impl Tui {
                 }
             }
         } else if tab == 1 {
-            self.compact_kv(scr, ix, iw, bottom, yy + 1, "ok", &p.ok.to_string(), pal.dim.bold(), pal);
-            self.compact_kv(scr, ix, iw, bottom, yy + 2, "errors", &p.err.to_string(), pal.dim.bold(), pal);
-            self.compact_kv(scr, ix, iw, bottom, yy + 3, "429s", &p.err429.to_string(), pal.dim.bold(), pal);
-            self.compact_kv(scr, ix, iw, bottom, yy + 4, "what-if", &tui_fmt_cost(p.what_if), pal.dim.bold(), pal);
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 1,
+                "ok",
+                &p.ok.to_string(),
+                pal.dim.bold(),
+                pal,
+            );
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 2,
+                "errors",
+                &p.err.to_string(),
+                pal.dim.bold(),
+                pal,
+            );
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 3,
+                "429s",
+                &p.err429.to_string(),
+                pal.dim.bold(),
+                pal,
+            );
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 4,
+                "what-if",
+                &tui_fmt_cost(p.what_if),
+                pal.dim.bold(),
+                pal,
+            );
             if let Some(payload) = payload {
-                self.compact_top_model(scr, ix, iw, bottom, yy + 5, payload.get("models").unwrap_or(&Value::Null), 12, pal);
+                self.compact_top_model(
+                    scr,
+                    ix,
+                    iw,
+                    bottom,
+                    yy + 5,
+                    payload.get("models").unwrap_or(&Value::Null),
+                    12,
+                    pal,
+                );
             }
         } else {
-            self.compact_kv(scr, ix, iw, bottom, yy + 1, "requests", &p.messages.to_string(), pal.dim.bold(), pal);
-            self.compact_kv(scr, ix, iw, bottom, yy + 2, "sessions", &p.sessions.to_string(), pal.dim.bold(), pal);
-            self.compact_kv(scr, ix, iw, bottom, yy + 3, "cache", &fmt_compact(p.cache), pal.dim.bold(), pal);
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 1,
+                "requests",
+                &p.messages.to_string(),
+                pal.dim.bold(),
+                pal,
+            );
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 2,
+                "sessions",
+                &p.sessions.to_string(),
+                pal.dim.bold(),
+                pal,
+            );
+            self.compact_kv(
+                scr,
+                ix,
+                iw,
+                bottom,
+                yy + 3,
+                "cache",
+                &fmt_compact(p.cache),
+                pal.dim.bold(),
+                pal,
+            );
             if let Some(payload) = payload {
-                self.compact_top_model(scr, ix, iw, bottom, yy + 4, payload.get("models").unwrap_or(&Value::Null), 12, pal);
+                self.compact_top_model(
+                    scr,
+                    ix,
+                    iw,
+                    bottom,
+                    yy + 4,
+                    payload.get("models").unwrap_or(&Value::Null),
+                    12,
+                    pal,
+                );
             }
         }
     }
 
     fn draw_body(&mut self, scr: &mut Screen, layout: &Layout, tab: usize, pal: &Palette) {
-        let payload = self.payload(tab).map(|v| v.as_ref().clone()).unwrap_or(Value::Null);
+        let payload = self
+            .payload(tab)
+            .map(|v| v.as_ref().clone())
+            .unwrap_or(Value::Null);
         let days = self.days();
         let rng_label = self.range_label().to_string();
         let cards = self.build_cards(tab);
@@ -3482,7 +3983,11 @@ impl Tui {
             if x + clen(&text) > w - 1 {
                 break;
             }
-            let attr = if *idx == tab { pal.tab.bold() } else { pal.muted };
+            let attr = if *idx == tab {
+                pal.tab.bold()
+            } else {
+                pal.muted
+            };
             scr.put(1, x, &text, attr);
             self.hot.push(Hotspot {
                 x,
@@ -3529,13 +4034,18 @@ impl Tui {
         } else if layout.mode == "compact" {
             self.draw_compact(scr, w, h, &pal);
         } else if tab == TUI_RECAP_TAB {
-            let rh = std::cmp::min(std::cmp::max(3, h - 5), 17);
+            let rh = (h - 5).clamp(3, 17);
             self.draw_recap(scr, 3, 1, rh, w - 2, &pal);
         } else {
             self.draw_body(scr, &layout, tab, &pal);
         }
 
-        scr.put(h - 2, 0, &g.h.repeat(std::cmp::max(0, w - 1) as usize), pal.muted);
+        scr.put(
+            h - 2,
+            0,
+            &g.h.repeat(std::cmp::max(0, w - 1) as usize),
+            pal.muted,
+        );
         self.draw_footer(scr, w, h, &pal);
 
         if let Some(m) = self.modal.as_mut() {
@@ -3557,7 +4067,12 @@ impl Tui {
 
         if let Some(text) = self.search.as_ref() {
             let msg = format!("/ {}_   enter apply {} esc cancel", text, g.mid);
-            scr.put(y, 1, &tui_fit(&msg, std::cmp::max(0, w - 2) as usize, g.ell), pal.warn);
+            scr.put(
+                y,
+                1,
+                &tui_fit(&msg, std::cmp::max(0, w - 2) as usize, g.ell),
+                pal.warn,
+            );
             return;
         }
 
@@ -3571,7 +4086,11 @@ impl Tui {
             )
         } else if !self.filter.is_empty() {
             (
-                format!("filter: {} {} esc clears", tui_fit(&self.filter, 18, g.ell), g.mid),
+                format!(
+                    "filter: {} {} esc clears",
+                    tui_fit(&self.filter, 18, g.ell),
+                    g.mid
+                ),
                 pal.warn,
             )
         } else {
@@ -3672,9 +4191,8 @@ impl Tui {
         }
     }
 
-
-
     /// Draws a clickable `[ label ]` button and returns the next free column.
+    #[allow(clippy::too_many_arguments)]
     fn button(
         &mut self,
         scr: &mut Screen,
@@ -3707,7 +4225,10 @@ impl Tui {
         }
         let ix = x + 2;
         let running = self.server_running();
-        let url = self.url.clone().unwrap_or_else(|| "not running".to_string());
+        let url = self
+            .url
+            .clone()
+            .unwrap_or_else(|| "not running".to_string());
 
         let state = if running {
             format!("{} running", g.dot)
@@ -3771,10 +4292,7 @@ impl Tui {
 
         let hints = format!(
             "enter start/stop {} x restart {} p set port {} a auto {} s back",
-            g.mid,
-            g.mid,
-            g.mid,
-            g.mid
+            g.mid, g.mid, g.mid, g.mid
         );
         if y + 7 <= y + hh - 2 {
             scr.put(
@@ -3795,10 +4313,20 @@ impl Tui {
         let brand = format!("{} OpenCode Dashboard", g.dot);
         scr.put(0, 1, &brand, pal.hdr.bold());
         let clock = Local::now().format("%H:%M:%S").to_string();
-        scr.put(0, std::cmp::max(1, w - clen(&clock) - 2), &clock, pal.hdr.bold());
+        scr.put(
+            0,
+            std::cmp::max(1, w - clen(&clock) - 2),
+            &clock,
+            pal.hdr.bold(),
+        );
         let spin = g.spin[self.spinner % g.spin.len()];
         let msg = format!("{spin} Loading dashboard…");
-        scr.put(std::cmp::max(0, h / 2), std::cmp::max(1, (w - clen(&msg)) / 2), &msg, pal.acc.bold());
+        scr.put(
+            std::cmp::max(0, h / 2),
+            std::cmp::max(1, (w - clen(&msg)) / 2),
+            &msg,
+            pal.acc.bold(),
+        );
         let shown: Vec<&str> = TUI_HARNESS_KEYS
             .iter()
             .enumerate()
@@ -3812,7 +4340,12 @@ impl Tui {
             _ => format!("reading {}, {} and {} data", shown[0], shown[1], shown[2]),
         };
         let reading = tui_fit(&reading, std::cmp::max(8, w - 4) as usize, g.ell);
-        scr.put(std::cmp::max(0, h / 2 + 2), std::cmp::max(1, (w - clen(&reading)) / 2), &reading, pal.muted);
+        scr.put(
+            std::cmp::max(0, h / 2 + 2),
+            std::cmp::max(1, (w - clen(&reading)) / 2),
+            &reading,
+            pal.muted,
+        );
     }
 }
 
@@ -3823,8 +4356,8 @@ fn draw_modal(scr: &mut Screen, m: &mut Modal, pal: &Palette, hot: &mut Vec<Hots
     if w < 30 || h < 10 {
         return;
     }
-    let mw = std::cmp::min(std::cmp::max(30, w - 8), 92);
-    let mh = std::cmp::min(std::cmp::max(8, h - 4), 26);
+    let mw = (w - 8).clamp(30, 92);
+    let mh = (h - 4).clamp(8, 26);
     let my = std::cmp::max(0, (h - mh) / 2);
     let mx = std::cmp::max(0, (w - mw) / 2);
     let iw = mw - 4;
@@ -3847,7 +4380,13 @@ fn draw_modal(scr: &mut Screen, m: &mut Modal, pal: &Palette, hot: &mut Vec<Hots
     let max_scroll = std::cmp::max(0, wrapped.len() as i64 - visible);
     let scroll = (m.scroll as i64).clamp(0, max_scroll);
     m.scroll = scroll as usize;
-    scr.fill(my + 1, mx + 1, mh - 2, mw - 2, St::new(Col::Def, Col::Def, false));
+    scr.fill(
+        my + 1,
+        mx + 1,
+        mh - 2,
+        mw - 2,
+        St::new(Col::Def, Col::Def, false),
+    );
     scr.box_(my, mx, mh, mw, &m.title, pal.acc.bold(), pal.acc.bold());
     for i in 0..visible {
         let idx = scroll + i;
@@ -3877,7 +4416,12 @@ fn draw_modal(scr: &mut Screen, m: &mut Modal, pal: &Palette, hot: &mut Vec<Hots
             wrapped.len()
         );
     }
-    scr.put(my + mh - 2, mx + 2, &tui_fit(&hint, iw as usize, g.ell), pal.muted);
+    scr.put(
+        my + mh - 2,
+        mx + 2,
+        &tui_fit(&hint, iw as usize, g.ell),
+        pal.muted,
+    );
     hot.push(Hotspot {
         x: mx + 2,
         y: my + mh - 2,
@@ -3900,12 +4444,18 @@ fn draw_harness_modal(
     if w < 30 || h < 8 {
         return;
     }
-    let mw = std::cmp::min(46, std::cmp::max(30, w - 8));
+    let mw = (w - 8).clamp(30, 46);
     let mh = 8;
     let my = std::cmp::max(0, (h - mh) / 2);
     let mx = std::cmp::max(0, (w - mw) / 2);
     let iw = mw - 4;
-    scr.fill(my + 1, mx + 1, mh - 2, mw - 2, St::new(Col::Def, Col::Def, false));
+    scr.fill(
+        my + 1,
+        mx + 1,
+        mh - 2,
+        mw - 2,
+        St::new(Col::Def, Col::Def, false),
+    );
     scr.box_(my, mx, mh, mw, &m.title, pal.acc.bold(), pal.acc.bold());
     let sel = m.sel % TUI_HARNESS_KEYS.len();
     for (i, name) in TUI_HARNESS_NAMES.iter().enumerate() {
@@ -3915,7 +4465,11 @@ fn draw_harness_modal(
         }
         let shown = visible.get(TUI_HARNESS_KEYS[i]);
         let mark = if shown { "[x]" } else { "[ ]" };
-        let cursor = if i == sel { format!("{} ", g.arrow) } else { "  ".to_string() };
+        let cursor = if i == sel {
+            format!("{} ", g.arrow)
+        } else {
+            "  ".to_string()
+        };
         let attr = if i == sel {
             pal.value.bold()
         } else if !shown {
@@ -3923,7 +4477,12 @@ fn draw_harness_modal(
         } else {
             pal.dim
         };
-        scr.put(row, mx + 2, &tui_fit(&format!("{cursor}{mark} {name}"), iw as usize, g.ell), attr);
+        scr.put(
+            row,
+            mx + 2,
+            &tui_fit(&format!("{cursor}{mark} {name}"), iw as usize, g.ell),
+            attr,
+        );
         hot.push(Hotspot {
             x: mx + 2,
             y: row,
@@ -3933,10 +4492,20 @@ fn draw_harness_modal(
         });
     }
     if my + 5 <= my + mh - 2 {
-        scr.put(my + 5, mx + 2, &tui_fit("space/enter toggle   h/esc close", iw as usize, g.ell), pal.muted);
+        scr.put(
+            my + 5,
+            mx + 2,
+            &tui_fit("space/enter toggle   h/esc close", iw as usize, g.ell),
+            pal.muted,
+        );
     }
     if my + 6 <= my + mh - 2 {
-        scr.put(my + 6, mx + 2, &tui_fit("hidden leave tabs + Recap · x = shown", iw as usize, g.ell), pal.muted);
+        scr.put(
+            my + 6,
+            mx + 2,
+            &tui_fit("hidden leave tabs + Recap · x = shown", iw as usize, g.ell),
+            pal.muted,
+        );
     }
 }
 
@@ -3980,15 +4549,12 @@ fn open_chrome_window(url: &str) -> bool {
             .unwrap_or_else(std::env::temp_dir)
             .join("ocd-dashboard-chrome");
         let chrome = [
-            std::env::var_os("ProgramFiles").map(|p| {
-                std::path::PathBuf::from(p).join(r"Google\Chrome\Application\chrome.exe")
-            }),
-            std::env::var_os("ProgramFiles(x86)").map(|p| {
-                std::path::PathBuf::from(p).join(r"Google\Chrome\Application\chrome.exe")
-            }),
-            std::env::var_os("LOCALAPPDATA").map(|p| {
-                std::path::PathBuf::from(p).join(r"Google\Chrome\Application\chrome.exe")
-            }),
+            std::env::var_os("ProgramFiles")
+                .map(|p| std::path::PathBuf::from(p).join(r"Google\Chrome\Application\chrome.exe")),
+            std::env::var_os("ProgramFiles(x86)")
+                .map(|p| std::path::PathBuf::from(p).join(r"Google\Chrome\Application\chrome.exe")),
+            std::env::var_os("LOCALAPPDATA")
+                .map(|p| std::path::PathBuf::from(p).join(r"Google\Chrome\Application\chrome.exe")),
         ];
         for c in chrome.into_iter().flatten() {
             if !c.exists() {
@@ -4020,10 +4586,7 @@ fn open_chrome_window(url: &str) -> bool {
             return true;
         }
     }
-    for (cmd, args) in [
-        ("xdg-open", vec![url]),
-        ("gio", vec!["open", url]),
-    ] {
+    for (cmd, args) in [("xdg-open", vec![url]), ("gio", vec!["open", url])] {
         let ok = std::process::Command::new(cmd)
             .args(args)
             .stdout(std::process::Stdio::null())
@@ -4164,13 +4727,7 @@ impl Tui {
         let y = m.row as i64;
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                if let Some(h) = self
-                    .hot
-                    .iter()
-                    .rev()
-                    .find(|h| h.contains(x, y))
-                    .copied()
-                {
+                if let Some(h) = self.hot.iter().rev().find(|h| h.contains(x, y)).copied() {
                     return self.perform(h.act);
                 }
                 // Clicking outside a modal closes it.
@@ -4186,13 +4743,7 @@ impl Tui {
             }
             MouseEventKind::Drag(_) => {
                 // Dragging selects rows in the active list.
-                if let Some(h) = self
-                    .hot
-                    .iter()
-                    .rev()
-                    .find(|h| h.contains(x, y))
-                    .copied()
-                {
+                if let Some(h) = self.hot.iter().rev().find(|h| h.contains(x, y)).copied() {
                     if matches!(h.act, Act::Row(_)) {
                         return self.perform(h.act);
                     }
@@ -4279,7 +4830,11 @@ impl Tui {
             let kind = self.modal.as_ref().map(|m| m.kind).unwrap_or("");
             if kind == "harness" {
                 match code {
-                    KeyCode::Esc | KeyCode::Char('h') | KeyCode::Char('H') | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                    KeyCode::Esc
+                    | KeyCode::Char('h')
+                    | KeyCode::Char('H')
+                    | KeyCode::Char('q')
+                    | KeyCode::Char('Q') => {
                         self.modal = None;
                     }
                     KeyCode::Up | KeyCode::Char('k') => {
@@ -4488,7 +5043,8 @@ pub fn run(cfg: Config) -> Result<(), String> {
         crossterm::cursor::Show
     );
     if let Some(app) = &tui.app {
-        app.keep_alive.store(false, std::sync::atomic::Ordering::SeqCst);
+        app.keep_alive
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         app.shutdown();
     }
     result
@@ -4515,7 +5071,9 @@ mod tests {
             }
         );
         assert_eq!(
-            tui_initial_visibility(Some(&json!({"opencode": true, "router": false, "cline": true}))),
+            tui_initial_visibility(Some(
+                &json!({"opencode": true, "router": false, "cline": true})
+            )),
             Visibility {
                 opencode: true,
                 router: false,
@@ -4526,7 +5084,9 @@ mod tests {
             assert_eq!(tui_initial_visibility(Some(&corrupt)), Visibility::all());
         }
         assert_eq!(
-            tui_initial_visibility(Some(&json!("{\"opencode\": false, \"router\": true, \"cline\": false}"))),
+            tui_initial_visibility(Some(&json!(
+                "{\"opencode\": false, \"router\": true, \"cline\": false}"
+            ))),
             Visibility {
                 opencode: false,
                 router: true,
@@ -4622,10 +5182,7 @@ mod tests {
             ["Other", 1, 1_000_000, 0, 0, 0, 0, 0.0],
             ["free-model", 2, 10, 0, 0, 0, 0, 0.0]
         ]);
-        let names: Vec<String> = tui_visible_models(&models)
-            .iter()
-            .map(row_name)
-            .collect();
+        let names: Vec<String> = tui_visible_models(&models).iter().map(row_name).collect();
         assert_eq!(names, vec!["claude-sonnet", "free-model"]);
         assert_eq!(tui_model_badge(&models[0], 7), "");
         assert_eq!(tui_model_badge(&models[1], 7), "");
@@ -4664,7 +5221,12 @@ mod tests {
             ..Default::default()
         };
         for width in [20, 32, 60] {
-            assert!(tui_chart_header(1200.0, 300.0, 7, &fc, width).chars().count() <= width as usize);
+            assert!(
+                tui_chart_header(1200.0, 300.0, 7, &fc, width)
+                    .chars()
+                    .count()
+                    <= width as usize
+            );
         }
         assert!(tui_chart_header(1200.0, 300.0, 7, &fc, 60).contains("next 7d"));
         let failed = Forecast {
@@ -4730,7 +5292,14 @@ mod tests {
         assert_eq!(tui_fit("abc", 4, "…"), "abc");
         let lines = tui_wrap("the quick brown fox", 10);
         assert!(lines.iter().all(|l| l.chars().count() <= 10));
-        assert_eq!(lines.join(" ").split_whitespace().collect::<Vec<_>>().join(" "), "the quick brown fox");
+        assert_eq!(
+            lines
+                .join(" ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            "the quick brown fox"
+        );
     }
 
     #[test]
@@ -4751,15 +5320,21 @@ mod tests {
 
     #[test]
     fn server_lifecycle_controls_port_and_prefs() {
-        let mut cfg = Config::default();
-        cfg.db = std::env::temp_dir().join("ocd-tui-test-nonexistent.db");
-        cfg.port = 18921;
+        let cfg = Config {
+            db: std::env::temp_dir().join("ocd-tui-test-nonexistent.db"),
+            port: 18921,
+            ..Config::default()
+        };
         let mut tui = Tui::new(cfg);
 
         assert!(!tui.server_running());
         tui.start_server(0);
         assert!(tui.server_running());
-        assert!(tui.url.as_deref().unwrap_or("").starts_with("http://127.0.0.1:"));
+        assert!(tui
+            .url
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("http://127.0.0.1:"));
         assert_eq!(tui.cfg.port, 18921);
 
         // Changing the port while running restarts the server on the new port.
@@ -4792,8 +5367,10 @@ mod tests {
 
     #[test]
     fn status_messages_expire_back_to_updated_stamp() {
-        let mut cfg = Config::default();
-        cfg.db = std::env::temp_dir().join("ocd-tui-test-nonexistent.db");
+        let cfg = Config {
+            db: std::env::temp_dir().join("ocd-tui-test-nonexistent.db"),
+            ..Config::default()
+        };
         let mut tui = Tui::new(cfg);
         tui.set_status("hello");
         assert_eq!(tui.status, "hello");

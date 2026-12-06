@@ -3,14 +3,13 @@
 
 use crate::cline::{blank_cline_stats, cached_cline_stats};
 use crate::config::{Caches, Config};
-use crate::opencode::{
-    blank_stats, cached_local_stats, connect_ro, db_worktrees, session_prompts,
-};
+use crate::opencode::{blank_stats, cached_local_stats, connect_ro, db_worktrees, session_prompts};
 use crate::router::{blank_router_stats, cached_router_stats};
 use crate::util::{iso_now, json_html};
 use serde_json::json;
+use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::HashMap;
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -18,6 +17,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Response, Server};
 
 const PAGE: &str = include_str!("../assets/page.html");
+
+/// How many times to retry binding a port before giving up on it.
+const BIND_ATTEMPTS: usize = 40;
+/// Delay between bind attempts.
+const BIND_RETRY_MS: u64 = 25;
 
 fn now_secs() -> f64 {
     SystemTime::now()
@@ -106,8 +110,8 @@ impl App {
             }
             let now = now_secs();
             let last = *app.last_request.lock().unwrap();
-            let windowless = app.had_window.load(Ordering::SeqCst)
-                && app.windows.lock().unwrap().is_empty();
+            let windowless =
+                app.had_window.load(Ordering::SeqCst) && app.windows.lock().unwrap().is_empty();
             let stop = (idle_timeout > 0 && now - last > idle_timeout as f64)
                 || (windowless && now - last > 120.0);
             if stop {
@@ -214,12 +218,7 @@ fn handle(app: &Arc<App>, req: tiny_http::Request) {
                     .replace("__DATA__", &local)
                     .replace("__ROUTER__", &router)
                     .replace("__CLINE__", &cline);
-                send(
-                    req,
-                    200,
-                    "text/html; charset=utf-8",
-                    body.into_bytes(),
-                );
+                send(req, 200, "text/html; charset=utf-8", body.into_bytes());
             } else if let Some(sid) = path.strip_prefix("/api/session/") {
                 if sid.is_empty() {
                     send(
@@ -303,18 +302,55 @@ fn handle(app: &Arc<App>, req: tiny_http::Request) {
     }
 }
 
+/// Bind a TCP listener with the platform's recommended reuse semantics.
+///
+/// On Unix we set `SO_REUSEADDR` so a restarted server can reclaim its port
+/// while connections from the previous run are still in `TIME_WAIT`. On
+/// Windows we leave it unset, because there it would let another process
+/// hijack a live port.
+fn bind_listener(addr: SocketAddr) -> std::io::Result<TcpListener> {
+    let domain = if addr.is_ipv4() {
+        Domain::IPV4
+    } else {
+        Domain::IPV6
+    };
+    let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
+    #[cfg(unix)]
+    socket.set_reuse_address(true)?;
+    let sock_addr: socket2::SockAddr = addr.into();
+    socket.bind(&sock_addr)?;
+    socket.listen(1024)?;
+    Ok(socket.into())
+}
+
 fn bind(port: u16, cfg: &Config, caches: Caches) -> Result<Arc<App>, String> {
-    let addr = format!("127.0.0.1:{port}");
-    // tiny_http has no pre-bind check; probe the port first so we can walk.
-    match TcpListener::bind(&addr) {
-        Ok(l) => drop(l),
-        Err(e) => return Err(e.to_string()),
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    // A server that was just stopped closes its listener asynchronously, so the
+    // port can still be held for a few milliseconds. Retry briefly instead of
+    // failing the restart outright.
+    let mut last_err = String::new();
+    for attempt in 0..BIND_ATTEMPTS {
+        match bind_listener(addr) {
+            Ok(listener) => {
+                // Hand the listener straight to tiny_http: no probe-then-rebind
+                // race, and the socket keeps the reuse flags we set above.
+                let server = Server::from_listener(listener, None).map_err(
+                    |e: Box<dyn std::error::Error + Send + Sync + 'static>| e.to_string(),
+                )?;
+                let app = App::new(cfg.clone(), caches);
+                *app.server.lock().unwrap() = Some(Arc::new(server));
+                *app.url.lock().unwrap() = Some(format!("http://127.0.0.1:{port}"));
+                return Ok(app);
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt + 1 < BIND_ATTEMPTS {
+                    thread::sleep(Duration::from_millis(BIND_RETRY_MS));
+                }
+            }
+        }
     }
-    let server = Server::http(&addr).map_err(|e| e.to_string())?;
-    let app = App::new(cfg.clone(), caches);
-    *app.server.lock().unwrap() = Some(Arc::new(server));
-    *app.url.lock().unwrap() = Some(format!("http://127.0.0.1:{port}"));
-    Ok(app)
+    Err(last_err)
 }
 
 /// Bind the first free port in `[port, port+walk]`.

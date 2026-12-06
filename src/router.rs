@@ -31,7 +31,10 @@ pub struct RouterEvent {
 
 fn int_or_zero(v: Option<&Value>) -> i64 {
     match v {
-        Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)).unwrap_or(0),
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f as i64))
+            .unwrap_or(0),
         Some(Value::Bool(b)) => {
             if *b {
                 1
@@ -134,10 +137,7 @@ pub fn query_router_stats(
     let scanned = parse_router_events(events_path, MAX_ROUTER_EVENTS)?;
 
     let unmetered = scanned.iter().filter(|e| e.ok && e.total == 0.0).count();
-    let events: Vec<&RouterEvent> = scanned
-        .iter()
-        .filter(|e| !e.ok || e.total != 0.0)
-        .collect();
+    let events: Vec<&RouterEvent> = scanned.iter().filter(|e| !e.ok || e.total != 0.0).collect();
     let ok_events: Vec<&RouterEvent> = events.iter().copied().filter(|e| e.ok).collect();
     let err_events: Vec<&RouterEvent> = events.iter().copied().filter(|e| !e.ok).collect();
     let err429 = events.iter().filter(|e| e.status == 429).count();
@@ -219,7 +219,11 @@ pub fn query_router_stats(
                 m.cache,
                 m.ok,
                 m.err,
-                if m.ok != 0 { py_round(tot / m.ok as f64, 0) } else { 0.0 },
+                if m.ok != 0 {
+                    py_round(tot / m.ok as f64, 0)
+                } else {
+                    0.0
+                },
                 router_cache_rate(m.ti, m.cache),
                 m.provider,
                 m.free,
@@ -227,7 +231,11 @@ pub fn query_router_stats(
             ])
         })
         .collect();
-    model_rows.sort_by(|a, b| num(&b[2]).partial_cmp(&num(&a[2])).unwrap_or(std::cmp::Ordering::Equal));
+    model_rows.sort_by(|a, b| {
+        num(&b[2])
+            .partial_cmp(&num(&a[2]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let mut by_provider: HashMap<String, (i64, f64)> = HashMap::new();
     let mut provider_order: Vec<String> = Vec::new();
@@ -311,10 +319,7 @@ pub fn query_router_stats(
     }
     let mut activity = pad_activity(&day_entries);
     for slot in activity.iter_mut() {
-        let total = py_round(
-            num(&slot["ti"]) + num(&slot["to"]) + num(&slot["tr"]),
-            1,
-        );
+        let total = py_round(num(&slot["ti"]) + num(&slot["to"]) + num(&slot["tr"]), 1);
         let obj = slot.as_object_mut().unwrap();
         obj.insert("total".to_string(), jnum(total));
         let reqs = obj.get("reqs").cloned().unwrap_or_else(|| json!(0));
@@ -389,7 +394,11 @@ pub fn query_router_stats(
             reqs
         ]));
     }
-    r_commit_rows.sort_by(|a, b| num(&b[7]).partial_cmp(&num(&a[7])).unwrap_or(std::cmp::Ordering::Equal));
+    r_commit_rows.sort_by(|a, b| {
+        num(&b[7])
+            .partial_cmp(&num(&a[7]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     r_commit_rows.truncate(MAX_COMMIT_ROWS);
 
     let avg_per_session = if ok_events.is_empty() {
@@ -429,10 +438,12 @@ pub fn query_router_stats(
         _ => Some(d),
     });
     let top_model = model_rows.first();
-    let biggest_req = ok_events.iter().fold(None::<&&RouterEvent>, |acc, e| match acc {
-        Some(b) if b.total >= e.total => Some(b),
-        _ => Some(e),
-    });
+    let biggest_req = ok_events
+        .iter()
+        .fold(None::<&&RouterEvent>, |acc, e| match acc {
+            Some(b) if b.total >= e.total => Some(b),
+            _ => Some(e),
+        });
     let has_hour = hour_tokens.iter().any(|v| *v != 0.0);
     let peak_hour = if has_hour {
         let mut best = 0usize;
@@ -502,14 +513,20 @@ pub fn query_router_stats(
     }
     insights.retain(|s| !s.is_empty());
 
-    let limits = limits_path.map(read_rate_limits).unwrap_or_else(|| json!({}));
+    let limits = limits_path
+        .map(read_rate_limits)
+        .unwrap_or_else(|| json!({}));
 
     let mut providers: Vec<Value> = provider_order
         .iter()
         .filter_map(|k| by_provider.get(k).map(|v| (k, v)))
         .map(|(k, (reqs, toks))| json!([k, reqs, py_round(*toks, 1)]))
         .collect();
-    providers.sort_by(|a, b| num(&b[2]).partial_cmp(&num(&a[2])).unwrap_or(std::cmp::Ordering::Equal));
+    providers.sort_by(|a, b| {
+        num(&b[2])
+            .partial_cmp(&num(&a[2]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let hours: Vec<Value> = (0..24).map(|h| json!(hour_reqs[h])).collect();
     let range = if day_entries.is_empty() {
@@ -518,7 +535,9 @@ pub fn query_router_stats(
         format!(
             "{} → {}",
             day_entries[0]["date"].as_str().unwrap_or(""),
-            day_entries[day_entries.len() - 1]["date"].as_str().unwrap_or("")
+            day_entries[day_entries.len() - 1]["date"]
+                .as_str()
+                .unwrap_or("")
         )
     };
 
@@ -631,10 +650,7 @@ pub fn cached_router_stats(
 ) -> Result<Arc<Value>, String> {
     let events = PathBuf::from(&cfg.router_events);
     if !events.exists() {
-        return Err(format!(
-            "Router usage file not found: {}",
-            events.display()
-        ));
+        return Err(format!("Router usage file not found: {}", events.display()));
     }
     let mut key = String::new();
     key.push_str(&format!("{:?}", file_stat(&events)));
@@ -647,11 +663,7 @@ pub fn cached_router_stats(
             return Ok(v.clone());
         }
     }
-    let stats = query_router_stats(
-        &events,
-        Some(&PathBuf::from(&cfg.router_limits)),
-        worktrees,
-    )?;
+    let stats = query_router_stats(&events, Some(&PathBuf::from(&cfg.router_limits)), worktrees)?;
     let arc = Arc::new(stats);
     *caches.router.lock().unwrap() = Some((key, arc.clone()));
     Ok(arc)

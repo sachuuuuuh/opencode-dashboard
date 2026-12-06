@@ -24,6 +24,7 @@ Options:\n  --port PORT              HTTP port to serve on (default 8765)\n  \
 --router-limits PATH     path to Codex Router rate-limits.json\n  \
 --cline-dir PATH         path to Cline Desktop data dir\n  \
 --recovered-tokens N     recovered OpenCode tokens (metadata only; 0 disables)\n  \
+-V, --version            show version\n  \
 -h, --help               show this help"
     );
 }
@@ -36,6 +37,10 @@ fn parse_args() -> Result<Config, String> {
         match arg.as_str() {
             "-h" | "--help" => {
                 usage();
+                std::process::exit(0);
+            }
+            "-V" | "--version" => {
+                println!("opencode-dashboard {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }
             "--tui" => cfg.tui = true,

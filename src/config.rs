@@ -24,15 +24,12 @@ fn home_dir() -> PathBuf {
         std::env::var_os("USERPROFILE")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-            .or_else(|| {
-                match (
-                    std::env::var_os("HOMEDRIVE"),
-                    std::env::var_os("HOMEPATH"),
-                ) {
+            .or_else(
+                || match (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH")) {
                     (Some(d), Some(p)) => Some(PathBuf::from(d).join(p)),
                     _ => None,
-                }
-            })
+                },
+            )
             .unwrap_or_default()
     }
     #[cfg(not(windows))]
@@ -52,9 +49,18 @@ fn default_opencode_db() -> PathBuf {
     {
         let candidates = [
             home.join(".opencode").join("opencode.db"),
-            home.join("AppData").join("Roaming").join("OpenCode").join("opencode.db"),
-            home.join("AppData").join("Local").join("OpenCode").join("opencode.db"),
-            home.join(".local").join("share").join("opencode").join("opencode.db"),
+            home.join("AppData")
+                .join("Roaming")
+                .join("OpenCode")
+                .join("opencode.db"),
+            home.join("AppData")
+                .join("Local")
+                .join("OpenCode")
+                .join("opencode.db"),
+            home.join(".local")
+                .join("share")
+                .join("opencode")
+                .join("opencode.db"),
         ];
         for c in &candidates {
             if c.exists() {

@@ -122,9 +122,7 @@ struct Tokens {
 
 fn parse_tokens(data: &Value) -> Tokens {
     let obj = data.as_object();
-    let tokens = obj
-        .and_then(|o| o.get("tokens"))
-        .and_then(Value::as_object);
+    let tokens = obj.and_then(|o| o.get("tokens")).and_then(Value::as_object);
     let ti = tokens.map(|t| get_num(t, "input")).unwrap_or(0.0);
     let to = tokens.map(|t| get_num(t, "output")).unwrap_or(0.0);
     let tr = tokens.map(|t| get_num(t, "reasoning")).unwrap_or(0.0);
@@ -208,8 +206,17 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
             },
         )
         .map_err(|e| e.to_string())?;
-    let (sessions_count, messages_count, ti_total, to_total, tr_total, cr_total, cw_total, cost, avg_dur) =
-        totals_row;
+    let (
+        sessions_count,
+        messages_count,
+        ti_total,
+        to_total,
+        tr_total,
+        cr_total,
+        cw_total,
+        cost,
+        avg_dur,
+    ) = totals_row;
 
     let mut session_roll: HashMap<String, Roll> = HashMap::new();
     {
@@ -309,8 +316,7 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
     let mut session_messages: HashMap<String, Vec<Entry>> = HashMap::new();
     if !incomplete.is_empty() && mt == "session_message" {
         for chunk in incomplete.chunks(400) {
-            let placeholders = std::iter::repeat("?")
-                .take(chunk.len())
+            let placeholders = std::iter::repeat_n("?", chunk.len())
                 .collect::<Vec<_>>()
                 .join(",");
             let sql = format!(
@@ -425,11 +431,12 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
             } else {
                 residual = [0.0; 5];
             }
-            let dated: Vec<&str> = entries
+            let dated: Vec<&str> = entries.iter().filter_map(|e| e.day.as_deref()).collect();
+            let day = dated
                 .iter()
-                .filter_map(|e| e.day.as_deref())
-                .collect();
-            let day = dated.iter().max().map(|s| s.to_string()).or_else(|| roll.start_day.clone());
+                .max()
+                .map(|s| s.to_string())
+                .or_else(|| roll.start_day.clone());
             let cost_missing = roll.cost - entries.iter().map(|e| e.cost).sum::<f64>();
             entries.push(Entry {
                 day,
@@ -525,7 +532,11 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
             })
             .map_err(|e| e.to_string())?;
         for (agent, n, toks) in rows.flatten() {
-            let key = if agent.is_empty() { "default".to_string() } else { agent };
+            let key = if agent.is_empty() {
+                "default".to_string()
+            } else {
+                agent
+            };
             if !agents.contains_key(&key) {
                 agent_order.push(key.clone());
                 agents.insert(key.clone(), AgentAgg::default());
@@ -625,10 +636,15 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
             })
             .map_err(|e| e.to_string())?;
         for row in rows.flatten() {
-            let (id, title, agent, model, created, updated, ti, to, tr, cache, cost, wt, msgs) = row;
+            let (id, title, agent, model, created, updated, ti, to, tr, cache, cost, wt, msgs) =
+                row;
             let dur = ((updated - created) as f64 / 60000.0).max(0.0);
             let total = ti + to + tr + cache;
-            let burn = if dur >= 0.5 { py_round(total / dur, 0) } else { total };
+            let burn = if dur >= 0.5 {
+                py_round(total / dur, 0)
+            } else {
+                total
+            };
             sessions.push(json!({
                 "id": id,
                 "title": title,
@@ -809,14 +825,22 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
             json!([fp, round4(v.toks), v.sess.len(), avg])
         })
         .collect();
-    file_rows.sort_by(|a, b| num(&b[1]).partial_cmp(&num(&a[1])).unwrap_or(std::cmp::Ordering::Equal));
+    file_rows.sort_by(|a, b| {
+        num(&b[1])
+            .partial_cmp(&num(&a[1]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     file_rows.truncate(MAX_FILE_ROWS);
 
     let mut subsys_rows: Vec<Value> = subsys_agg
         .iter()
         .map(|(k, v)| json!([k, round4(v.toks), v.sess.len(), v.files.len()]))
         .collect();
-    subsys_rows.sort_by(|a, b| num(&b[1]).partial_cmp(&num(&a[1])).unwrap_or(std::cmp::Ordering::Equal));
+    subsys_rows.sort_by(|a, b| {
+        num(&b[1])
+            .partial_cmp(&num(&a[1]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     subsys_rows.truncate(MAX_FILE_ROWS);
 
     let window_ms = COMMIT_WINDOW_HOURS * 3600 * 1000;
@@ -850,7 +874,11 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
                 .then_with(|| b.2.cmp(&a.2))
         });
         let toks: f64 = matched.iter().map(|(_, tot, _)| tot).sum();
-        let sids: Vec<String> = matched.iter().take(25).map(|(_, _, sid)| sid.clone()).collect();
+        let sids: Vec<String> = matched
+            .iter()
+            .take(25)
+            .map(|(_, _, sid)| sid.clone())
+            .collect();
         commit_rows.push(json!([
             c.sha,
             c.subject.chars().take(72).collect::<String>(),
@@ -866,7 +894,11 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
             commit_sessions.insert(c.sha.clone(), sids);
         }
     }
-    commit_rows.sort_by(|a, b| num(&b[7]).partial_cmp(&num(&a[7])).unwrap_or(std::cmp::Ordering::Equal));
+    commit_rows.sort_by(|a, b| {
+        num(&b[7])
+            .partial_cmp(&num(&a[7]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     commit_rows.truncate(MAX_COMMIT_ROWS);
     let keep: HashSet<String> = commit_rows
         .iter()
@@ -899,13 +931,23 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
         }));
     }
     for e in day_entries.iter_mut() {
-        let total = py_round(num(&e["ti"]) + num(&e["to"]) + num(&e["tr"]) + num(&e["cache"]), 1);
-        e.as_object_mut().unwrap().insert("total".to_string(), jnum(total));
+        let total = py_round(
+            num(&e["ti"]) + num(&e["to"]) + num(&e["tr"]) + num(&e["cache"]),
+            1,
+        );
+        e.as_object_mut()
+            .unwrap()
+            .insert("total".to_string(), jnum(total));
     }
     let mut activity = pad_activity(&day_entries);
     for slot in activity.iter_mut() {
-        let total = py_round(num(&slot["ti"]) + num(&slot["to"]) + num(&slot["tr"]) + num(&slot["cache"]), 1);
-        slot.as_object_mut().unwrap().insert("total".to_string(), jnum(total));
+        let total = py_round(
+            num(&slot["ti"]) + num(&slot["to"]) + num(&slot["tr"]) + num(&slot["cache"]),
+            1,
+        );
+        slot.as_object_mut()
+            .unwrap()
+            .insert("total".to_string(), jnum(total));
     }
 
     let total_tokens = ti_total + to_total + tr_total + cr_total + cw_total;
@@ -920,7 +962,10 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
     // Records.
     let mut biggest_day: Option<&Value> = None;
     for e in &day_entries {
-        if biggest_day.map(|b| num(&e["total"]) > num(&b["total"])).unwrap_or(true) {
+        if biggest_day
+            .map(|b| num(&e["total"]) > num(&b["total"]))
+            .unwrap_or(true)
+        {
             biggest_day = Some(e);
         }
     }
@@ -969,9 +1014,8 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
             },
         )
         .ok();
-    let fastest = fastest_row.map(|(title, tot, mins)| {
-        json!({"title": title, "burn": py_round(tot / mins, 0)})
-    });
+    let fastest = fastest_row
+        .map(|(title, tot, mins)| json!({"title": title, "burn": py_round(tot / mins, 0)}));
     let streaks = compute_streaks(&activity, false);
     let busiest = biggest_day.and_then(|b| b["date"].as_str().map(str::to_string));
     let top_model = models
@@ -1083,12 +1127,20 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
                 v.tr,
                 v.cache,
                 v.cost,
-                if v.n != 0 { py_round(tot / v.n as f64, 0) } else { 0.0 },
+                if v.n != 0 {
+                    py_round(tot / v.n as f64, 0)
+                } else {
+                    0.0
+                },
                 cache_rate(v.ti, v.cr)
             ])
         })
         .collect();
-    model_rows.sort_by(|a, b| num(&b[2]).partial_cmp(&num(&a[2])).unwrap_or(std::cmp::Ordering::Equal));
+    model_rows.sort_by(|a, b| {
+        num(&b[2])
+            .partial_cmp(&num(&a[2]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let recent_ids: HashSet<String> = sessions
         .iter()
@@ -1107,14 +1159,22 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
         .filter_map(|k| agents.get(k).map(|v| (k, v)))
         .map(|(k, v)| json!([k, v.n, v.toks]))
         .collect();
-    agent_rows.sort_by(|a, b| num(&b[1]).partial_cmp(&num(&a[1])).unwrap_or(std::cmp::Ordering::Equal));
+    agent_rows.sort_by(|a, b| {
+        num(&b[1])
+            .partial_cmp(&num(&a[1]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let mut project_rows: Vec<Value> = project_order
         .iter()
         .filter_map(|k| projects.get(k).map(|v| (k, v)))
         .map(|(k, v)| json!([k, v.n, v.toks]))
         .collect();
-    project_rows.sort_by(|a, b| num(&b[2]).partial_cmp(&num(&a[2])).unwrap_or(std::cmp::Ordering::Equal));
+    project_rows.sort_by(|a, b| {
+        num(&b[2])
+            .partial_cmp(&num(&a[2]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let hours_arr: Vec<Value> = (0..24)
         .map(|h| jnum(hours.get(&h).copied().unwrap_or(0) as f64))
@@ -1216,7 +1276,14 @@ pub fn session_prompts(con: &Connection, session_id: &str) -> Vec<Value> {
                     .map(|(t, p)| json!({"t": t, "p": p.trim()}))
                     .collect();
                 if !rows.is_empty() {
-                    return rows.into_iter().rev().take(50).collect::<Vec<_>>().into_iter().rev().collect();
+                    return rows
+                        .into_iter()
+                        .rev()
+                        .take(50)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
                 }
             }
         }
@@ -1253,7 +1320,13 @@ pub fn session_prompts(con: &Connection, session_id: &str) -> Vec<Value> {
             }
         }
     }
-    rows.into_iter().rev().take(50).collect::<Vec<_>>().into_iter().rev().collect()
+    rows.into_iter()
+        .rev()
+        .take(50)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1376,7 +1449,11 @@ pub fn db_worktrees(db: &Path) -> Vec<(String, String)> {
             ))
         }) {
             for (name, worktree) in rows.flatten() {
-                let display = if name.is_empty() { short_dir(&worktree) } else { name };
+                let display = if name.is_empty() {
+                    short_dir(&worktree)
+                } else {
+                    name
+                };
                 out.push((display, worktree));
             }
         }
@@ -1455,7 +1532,11 @@ pub fn sync_session_ledger(db_path: &Path, con: &Connection) -> bool {
             ))
         }) {
             for (id, name, wt) in rows.flatten() {
-                let display = if name.is_empty() { short_dir(&wt) } else { name };
+                let display = if name.is_empty() {
+                    short_dir(&wt)
+                } else {
+                    name
+                };
                 pid_info.insert(id, (display, wt));
             }
         }
@@ -1464,9 +1545,8 @@ pub fn sync_session_ledger(db_path: &Path, con: &Connection) -> bool {
     if let Ok(mut stmt) = con.prepare(&format!(
         "SELECT session_id, COUNT(*) AS c FROM {mt} GROUP BY session_id"
     )) {
-        if let Ok(rows) = stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        }) {
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        {
             for (sid, c) in rows.flatten() {
                 msgs.insert(sid, c);
             }
@@ -1557,8 +1637,7 @@ pub fn sync_session_ledger(db_path: &Path, con: &Connection) -> bool {
             if cur_ids.is_empty() {
                 let _ = tx.execute("UPDATE session_usage SET deleted=1", []);
             } else {
-                let placeholders = std::iter::repeat("?")
-                    .take(cur_ids.len())
+                let placeholders = std::iter::repeat_n("?", cur_ids.len())
                     .collect::<Vec<_>>()
                     .join(",");
                 let sql = format!(
@@ -1674,7 +1753,10 @@ fn ledger_day_tokens(db_path: &Path, deleted_only: bool) -> HashMap<String, Ledg
     for row in rows.flatten() {
         let (sid, deleted, created, ti, to, tr, cr, cw, cost, msgs) = row;
         if deleted_only {
-            let missing = live_ids.as_ref().map(|s| !s.contains(&sid)).unwrap_or(false);
+            let missing = live_ids
+                .as_ref()
+                .map(|s| !s.contains(&sid))
+                .unwrap_or(false);
             if deleted == 0 && !missing {
                 continue;
             }
@@ -1778,12 +1860,20 @@ fn ledger_rollups(db_path: &Path, ldays: &HashMap<String, Value>) -> Option<Valu
                 v.tr,
                 v.cache,
                 v.cost,
-                if v.n != 0 { py_round(tot / v.n as f64, 0) } else { 0.0 },
+                if v.n != 0 {
+                    py_round(tot / v.n as f64, 0)
+                } else {
+                    0.0
+                },
                 cache_rate(v.ti, v.cr)
             ])
         })
         .collect();
-    model_rows.sort_by(|a, b| num(&b[2]).partial_cmp(&num(&a[2])).unwrap_or(std::cmp::Ordering::Equal));
+    model_rows.sort_by(|a, b| {
+        num(&b[2])
+            .partial_cmp(&num(&a[2]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let agent_rows: Vec<Value> = {
         let mut rows_out = Vec::new();
@@ -1801,12 +1891,20 @@ fn ledger_rollups(db_path: &Path, ldays: &HashMap<String, Value>) -> Option<Valu
                 ))
             }) {
                 for (a, n, t) in rows.flatten() {
-                    let key = if a.is_empty() { "default".to_string() } else { a };
+                    let key = if a.is_empty() {
+                        "default".to_string()
+                    } else {
+                        a
+                    };
                     rows_out.push(json!([key, n, t]));
                 }
             }
         }
-        rows_out.sort_by(|a, b| num(&b[1]).partial_cmp(&num(&a[1])).unwrap_or(std::cmp::Ordering::Equal));
+        rows_out.sort_by(|a, b| {
+            num(&b[1])
+                .partial_cmp(&num(&a[1]))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         rows_out
     };
 
@@ -1831,7 +1929,11 @@ fn ledger_rollups(db_path: &Path, ldays: &HashMap<String, Value>) -> Option<Valu
                 }
             }
         }
-        rows_out.sort_by(|a, b| num(&b[2]).partial_cmp(&num(&a[2])).unwrap_or(std::cmp::Ordering::Equal));
+        rows_out.sort_by(|a, b| {
+            num(&b[2])
+                .partial_cmp(&num(&a[2]))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         rows_out
     };
 
@@ -1846,8 +1948,8 @@ fn ledger_rollups(db_path: &Path, ldays: &HashMap<String, Value>) -> Option<Valu
     for date in day_keys {
         let ld = &ldays[date];
         let tot = num(&ld["ti"]) + num(&ld["to"]) + num(&ld["tr"]) + num(&ld["cache"]);
-        let better = records["biggest_day"].is_null()
-            || tot > num(&records["biggest_day"]["total"]);
+        let better =
+            records["biggest_day"].is_null() || tot > num(&records["biggest_day"]["total"]);
         if better {
             records["biggest_day"] = json!({
                 "date": date,
@@ -1916,10 +2018,22 @@ fn ledger_rollups(db_path: &Path, ldays: &HashMap<String, Value>) -> Option<Valu
         obj.insert("to".to_string(), json!(ld["to"]));
         obj.insert("tr".to_string(), json!(ld["tr"]));
         obj.insert("cache".to_string(), json!(ld["cache"]));
-        obj.insert("cache_read".to_string(), ld.get("cache_read").cloned().unwrap_or(json!(0)));
-        obj.insert("cache_write".to_string(), ld.get("cache_write").cloned().unwrap_or(json!(0)));
-        obj.insert("msgs".to_string(), ld.get("msgs").cloned().unwrap_or(json!(0)));
-        obj.insert("sessions".to_string(), ld.get("sessions").cloned().unwrap_or(json!(0)));
+        obj.insert(
+            "cache_read".to_string(),
+            ld.get("cache_read").cloned().unwrap_or(json!(0)),
+        );
+        obj.insert(
+            "cache_write".to_string(),
+            ld.get("cache_write").cloned().unwrap_or(json!(0)),
+        );
+        obj.insert(
+            "msgs".to_string(),
+            ld.get("msgs").cloned().unwrap_or(json!(0)),
+        );
+        obj.insert(
+            "sessions".to_string(),
+            ld.get("sessions").cloned().unwrap_or(json!(0)),
+        );
     }
     records["streaks"] = compute_streaks(&activity, false);
 
@@ -1963,7 +2077,10 @@ fn merge_ledger_into_stats(stats: &mut Value, db_path: &Path) {
     let total_tokens = agg.ti + agg.to + agg.tr + agg.cr + agg.cw;
     totals.insert("tokens_total".to_string(), jnum(total_tokens));
     totals.insert("tokens_cache_total".to_string(), jnum(agg.cr + agg.cw));
-    totals.insert("cache_rate".to_string(), Value::from(cache_rate(agg.ti, agg.cr)));
+    totals.insert(
+        "cache_rate".to_string(),
+        Value::from(cache_rate(agg.ti, agg.cr)),
+    );
     totals.insert(
         "avg_tokens_per_session".to_string(),
         jnum(if agg.sessions > 0 {
@@ -1974,9 +2091,7 @@ fn merge_ledger_into_stats(stats: &mut Value, db_path: &Path) {
     );
 
     let deleted_days = ledger_day_tokens(db_path, true);
-    let days = stats
-        .get_mut("days")
-        .and_then(Value::as_array_mut);
+    let days = stats.get_mut("days").and_then(Value::as_array_mut);
     if let Some(days) = days {
         let mut live_by_date: HashMap<String, usize> = HashMap::new();
         for (i, e) in days.iter().enumerate() {
@@ -2121,7 +2236,11 @@ fn merge_ledger_into_stats(stats: &mut Value, db_path: &Path) {
     if let Some(totals) = stats.get_mut("totals").and_then(Value::as_object_mut) {
         totals.insert(
             "unattributed".to_string(),
-            jnum(if residual > 0.5 { py_round(residual, 1) } else { 0.0 }),
+            jnum(if residual > 0.5 {
+                py_round(residual, 1)
+            } else {
+                0.0
+            }),
         );
     }
 
@@ -2218,7 +2337,11 @@ pub fn apply_recovered_adjustment(stats: &mut Value, amount: i64) {
     let cache_total = map["cache_read"] + map["cache_write"];
     let recorded_total = {
         let v = get_num(&totals, "tokens_total");
-        if v == 0.0 { base_sum } else { v }
+        if v == 0.0 {
+            base_sum
+        } else {
+            v
+        }
     };
     let recorded_cache = {
         let v = get_num(&totals, "tokens_cache_total");
@@ -2294,10 +2417,19 @@ fn fingerprint_paths(paths: &[PathBuf]) -> String {
     let mut out = String::new();
     for p in paths {
         out.push_str(&stat_fingerprint(p));
-        let ext = p.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+        let ext = p
+            .extension()
+            .map(|e| e.to_string_lossy().to_string())
+            .unwrap_or_default();
         if ext.is_empty() || ext == "db" {
-            out.push_str(&stat_fingerprint(&PathBuf::from(format!("{}-wal", p.display()))));
-            out.push_str(&stat_fingerprint(&PathBuf::from(format!("{}-shm", p.display()))));
+            out.push_str(&stat_fingerprint(&PathBuf::from(format!(
+                "{}-wal",
+                p.display()
+            ))));
+            out.push_str(&stat_fingerprint(&PathBuf::from(format!(
+                "{}-shm",
+                p.display()
+            ))));
         }
         out.push('|');
     }
@@ -2309,7 +2441,9 @@ fn local_fingerprint(cfg: &Config) -> String {
     let worktrees = db_worktrees(&cfg.db);
     fp.push_str(&repo_heads(&worktrees));
     fp.push('|');
-    fp.push_str(&recovered_tokens_for(&cfg.db, cfg.recovered_setting, &Config::default().db).to_string());
+    fp.push_str(
+        &recovered_tokens_for(&cfg.db, cfg.recovered_setting, &Config::default().db).to_string(),
+    );
     fp
 }
 
@@ -2423,15 +2557,11 @@ mod accuracy_tests {
              CREATE TABLE session_input(session_id TEXT, prompt TEXT, time_created INTEGER);",
         )
         .unwrap();
-        con.execute(
-            "INSERT INTO project VALUES ('p1','Demo','/work/demo')",
-            [],
-        )
-        .unwrap();
+        con.execute("INSERT INTO project VALUES ('p1','Demo','/work/demo')", [])
+            .unwrap();
         let model = r#"{"id":"anthropic/claude-sonnet-4-6"}"#;
         let start = 1_700_000_000_000i64;
-        let part_tokens =
-            r#"{"type":"step-finish","tokens":{"input":100,"output":50,"reasoning":10,"total":200},"cost":0.001}"#;
+        let part_tokens = r#"{"type":"step-finish","tokens":{"input":100,"output":50,"reasoning":10,"total":200},"cost":0.001}"#;
         for i in 0..2 {
             let sid = format!("s{i}");
             con.execute(
@@ -2492,7 +2622,10 @@ mod accuracy_tests {
         drop(con);
 
         assert_eq!(before, file_bytes(&db));
-        assert_eq!(query_stats(&connect_ro(&db).unwrap()).unwrap()["totals"]["sessions"], 2);
+        assert_eq!(
+            query_stats(&connect_ro(&db).unwrap()).unwrap()["totals"]["sessions"],
+            2
+        );
     }
 
     #[test]
@@ -2661,10 +2794,17 @@ mod v2_schema_tests {
         )
         .unwrap();
 
-        assert!(stats.get("error").is_none(), "unexpected error: {}", stats["error"]);
+        assert!(
+            stats.get("error").is_none(),
+            "unexpected error: {}",
+            stats["error"]
+        );
         assert_eq!(stats["totals"]["sessions"], 1);
         assert_eq!(stats["totals"]["tokens_total"], 200.0);
-        assert_eq!(stats["sessions"][0]["model"], "opencode-go/deepseek-v4-flash");
+        assert_eq!(
+            stats["sessions"][0]["model"],
+            "opencode-go/deepseek-v4-flash"
+        );
         assert_eq!(stats["files"][0][0], "/work/demo/app.py");
         let day_total: f64 = stats["days"]
             .as_array()
