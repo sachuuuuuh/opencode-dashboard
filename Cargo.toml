@@ -1,0 +1,19 @@
+[package]
+name = "opencode-dashboard"
+version = "0.1.0"
+edition = "2021"
+description = "OpenCode-first usage dashboard, read-only, in Rust"
+license = "MIT"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["clock"] }
+tiny_http = "0.12"
+crossterm = "0.28"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
