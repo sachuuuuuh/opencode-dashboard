@@ -14,7 +14,7 @@ fn usage() {
     println!(
         "OpenCode usage dashboard (Rust)\n\n\
 Usage: opencode-dashboard [DB] [OPTIONS]\n\n\
-Arguments:\n  DB                       path to opencode.db (default ~/.local/share/opencode/opencode.db)\n\n\
+Arguments:\n  DB                       path to opencode.db (default: auto-detected OpenCode DB)\n\n\
 Options:\n  --port PORT              HTTP port to serve on (default 8765)\n  \
 --idle-timeout SECONDS   shut down after SECONDS with no requests (0 = off)\n  \
 --quiet                  suppress per-request logging\n  \

@@ -3972,6 +3972,54 @@ fn open_chrome_window(url: &str) -> bool {
             }
         }
     }
+    #[cfg(windows)]
+    {
+        // Chrome at its standard Windows install locations, opened as an app window.
+        let profile = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("ocd-dashboard-chrome");
+        let chrome = [
+            std::env::var_os("ProgramFiles").map(|p| {
+                std::path::PathBuf::from(p).join(r"Google\Chrome\Application\chrome.exe")
+            }),
+            std::env::var_os("ProgramFiles(x86)").map(|p| {
+                std::path::PathBuf::from(p).join(r"Google\Chrome\Application\chrome.exe")
+            }),
+            std::env::var_os("LOCALAPPDATA").map(|p| {
+                std::path::PathBuf::from(p).join(r"Google\Chrome\Application\chrome.exe")
+            }),
+        ];
+        for c in chrome.into_iter().flatten() {
+            if !c.exists() {
+                continue;
+            }
+            let args = [
+                format!("--app={url}"),
+                format!("--user-data-dir={}", profile.display()),
+                "--window-size=1280,1600".to_string(),
+            ];
+            let ok = std::process::Command::new(&c)
+                .args(&args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .is_ok();
+            if ok {
+                return true;
+            }
+        }
+        // Fallback: open the URL in the default browser via the shell.
+        let ok = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .is_ok();
+        if ok {
+            return true;
+        }
+    }
     for (cmd, args) in [
         ("xdg-open", vec![url]),
         ("gio", vec!["open", url]),

@@ -792,6 +792,17 @@ fn cline_fingerprint(cline_dir: &Path) -> String {
                                     newest = (Some(st.mtime()), Some(st.size()));
                                 }
                             }
+                            #[cfg(not(unix))]
+                            {
+                                let m = st
+                                    .modified()
+                                    .ok()
+                                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                    .map(|d| d.as_secs() as i64);
+                                if newest.0.is_none() || m > newest.0 {
+                                    newest = (m, Some(st.len()));
+                                }
+                            }
                         }
                     }
                 }

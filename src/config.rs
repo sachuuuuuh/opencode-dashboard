@@ -15,20 +15,117 @@ pub struct Config {
     pub tui: bool,
 }
 
-fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(""))
+/// Resolve the user's home/profile directory on any OS.
+/// Windows does not set `HOME` by default, so we fall back to `USERPROFILE`
+/// (and `HOMEDRIVE` + `HOMEPATH`) before `HOME`.
+fn home_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .or_else(|| {
+                match (
+                    std::env::var_os("HOMEDRIVE"),
+                    std::env::var_os("HOMEPATH"),
+                ) {
+                    (Some(d), Some(p)) => Some(PathBuf::from(d).join(p)),
+                    _ => None,
+                }
+            })
+            .unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default()
+    }
+}
+
+/// Locate OpenCode's SQLite database on the current machine.
+/// On Windows OpenCode can live in several places, so probe the known ones
+/// and return the first that actually exists.
+fn default_opencode_db() -> PathBuf {
+    let home = home_dir();
+    #[cfg(windows)]
+    {
+        let candidates = [
+            home.join(".opencode").join("opencode.db"),
+            home.join("AppData").join("Roaming").join("OpenCode").join("opencode.db"),
+            home.join("AppData").join("Local").join("OpenCode").join("opencode.db"),
+            home.join(".local").join("share").join("opencode").join("opencode.db"),
+        ];
+        for c in &candidates {
+            if c.exists() {
+                return c.clone();
+            }
+        }
+        candidates[0].clone()
+    }
+    #[cfg(not(windows))]
+    {
+        home.join(".local/share/opencode/opencode.db")
+    }
+}
+
+/// Return the first existing path, or the first candidate as a fallback.
+#[cfg(windows)]
+fn first_existing(candidates: &[PathBuf]) -> PathBuf {
+    for c in candidates {
+        if c.exists() {
+            return c.clone();
+        }
+    }
+    candidates.first().cloned().unwrap_or_default()
+}
+
+/// Codex Router file, probing the likely locations on each OS.
+fn default_router_file(name: &str) -> PathBuf {
+    let home = home_dir();
+    #[cfg(windows)]
+    {
+        let mut candidates = vec![home.join(".codex").join("codex-router").join(name)];
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            candidates.push(
+                PathBuf::from(appdata)
+                    .join("Codex")
+                    .join("codex-router")
+                    .join(name),
+            );
+        }
+        first_existing(&candidates)
+    }
+    #[cfg(not(windows))]
+    {
+        home.join(".codex").join("codex-router").join(name)
+    }
+}
+
+/// Cline Desktop data directory, probing the likely locations on each OS.
+fn default_cline_dir() -> PathBuf {
+    let home = home_dir();
+    #[cfg(windows)]
+    {
+        let mut candidates = vec![home.join(".cline").join("data")];
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            candidates.push(PathBuf::from(appdata).join("Cline").join("data"));
+        }
+        first_existing(&candidates)
+    }
+    #[cfg(not(windows))]
+    {
+        home.join(".cline").join("data")
+    }
 }
 
 impl Default for Config {
     fn default() -> Self {
-        let home = home();
         Self {
-            db: home.join(".local/share/opencode/opencode.db"),
-            router_events: home.join(".codex/codex-router/usage-events.jsonl"),
-            router_limits: home.join(".codex/codex-router/rate-limits.json"),
-            cline_dir: home.join(".cline/data"),
+            db: default_opencode_db(),
+            router_events: default_router_file("usage-events.jsonl"),
+            router_limits: default_router_file("rate-limits.json"),
+            cline_dir: default_cline_dir(),
             recovered_setting: None,
             quiet: false,
             port: 8765,
