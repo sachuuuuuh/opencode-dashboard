@@ -70,6 +70,14 @@ fn message_table(con: &Connection) -> String {
     }
 }
 
+fn part_table(con: &Connection) -> String {
+    if tables(con).contains("session_part") {
+        "session_part".to_string()
+    } else {
+        "part".to_string()
+    }
+}
+
 fn has_table(con: &Connection, name: &str) -> bool {
     tables(con).contains(name)
 }
@@ -168,6 +176,7 @@ fn round4(x: f64) -> f64 {
 pub fn query_stats(con: &Connection) -> Result<Value, String> {
     let st = session_table(con);
     let mt = message_table(con);
+    let pt = part_table(con);
 
     let totals_row = con
         .query_row(
@@ -253,7 +262,7 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
     {
         let mut stmt = con
             .prepare(&format!(
-                "SELECT session_id, time_created, data FROM part
+                "SELECT session_id, time_created, data FROM {pt}
                  WHERE json_extract(data,'$.type')='step-finish'
                    AND session_id IN (SELECT id FROM {st})"
             ))
@@ -727,10 +736,13 @@ pub fn query_stats(con: &Connection) -> Result<Value, String> {
     let mut sess_files: HashMap<String, BTreeSet<String>> = HashMap::new();
     {
         let sql = format!(
-            "SELECT session_id, json_extract(data,'$.state.input.filePath') AS fp
-             FROM part
+            "SELECT session_id,
+                    COALESCE(json_extract(data,'$.state.input.filePath'),
+                             json_extract(data,'$.state.input.path')) AS fp
+             FROM {pt}
              WHERE json_extract(data,'$.type')='tool'
-               AND json_extract(data,'$.tool') IN ('edit','write')
+               AND COALESCE(json_extract(data,'$.tool'), json_extract(data,'$.name'))
+                   IN ('edit','write')
                AND session_id IN (SELECT id FROM {st})"
         );
         if let Ok(mut stmt) = con.prepare(&sql) {
@@ -1211,6 +1223,7 @@ pub fn session_prompts(con: &Connection, session_id: &str) -> Vec<Value> {
     }
     // Fallback: user text parts.
     let mt = message_table(con);
+    let pt = part_table(con);
     let user_check = if mt == "session_message" {
         "m.type='user'"
     } else {
@@ -1218,7 +1231,7 @@ pub fn session_prompts(con: &Connection, session_id: &str) -> Vec<Value> {
     };
     let sql = format!(
         "SELECT p.time_created, json_extract(p.data,'$.text') AS txt
-         FROM part p LEFT JOIN {mt} m ON m.id = p.message_id
+         FROM {pt} p LEFT JOIN {mt} m ON m.id = p.message_id
          WHERE p.session_id = ?
            AND json_extract(p.data,'$.type')='text'
            AND (m.id IS NULL OR {user_check})
@@ -2563,5 +2576,112 @@ mod accuracy_tests {
             num(&stats["lifetime"]["tokens_total"]),
             base_total + 100_000.0
         );
+    }
+}
+
+#[cfg(test)]
+mod v2_schema_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_db(tag: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir()
+            .join("opencode")
+            .join(format!("rs-v2-{tag}-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("opencode.db")
+    }
+
+    /// OpenCode 2.4.x schema: session_v2 / session_message / session_part.
+    fn seed_v2(db: &Path) {
+        let con = Connection::open(db).unwrap();
+        con.execute_batch(
+            "CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT,
+               title TEXT, agent TEXT, model TEXT, cost REAL,
+               tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER,
+               tokens_cache_read INTEGER, tokens_cache_write INTEGER,
+               time_created INTEGER, time_updated INTEGER);
+             CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT, type TEXT,
+               seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+             CREATE TABLE session_part(message_id TEXT, session_id TEXT, ordinal INTEGER,
+               type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+             CREATE TABLE project(id TEXT PRIMARY KEY, name TEXT, worktree TEXT);",
+        )
+        .unwrap();
+        con.execute("INSERT INTO project VALUES ('p1','Demo','/work/demo')", [])
+            .unwrap();
+        let start = 1_700_000_000_000i64;
+        con.execute(
+            "INSERT INTO session_v2 VALUES ('v1','p1','V2 Session','build',?1,0.01,100,50,10,40,0,?2,?3)",
+            rusqlite::params![
+                r#"{"id":"opencode-go/deepseek-v4-flash"}"#,
+                start,
+                start + 60_000
+            ],
+        )
+        .unwrap();
+        con.execute(
+            "INSERT INTO session_message VALUES ('v1-u','v1','user',0,?1,?1,?2)",
+            rusqlite::params![start, r#"{"type":"user","text":"hello"}"#],
+        )
+        .unwrap();
+        con.execute(
+            "INSERT INTO session_message VALUES ('v1-a','v1','assistant',1,?1,?1,?2)",
+            rusqlite::params![
+                start + 1000,
+                r#"{"type":"assistant","tokens":{"input":100,"output":50,"reasoning":10,"cache":{"read":40,"write":0}}}"#
+            ],
+        )
+        .unwrap();
+        con.execute(
+            "INSERT INTO session_part VALUES ('v1-a','v1',0,'tool',NULL,?1,?1,?2)",
+            rusqlite::params![
+                start + 1000,
+                r#"{"type":"tool","id":"c1","name":"edit","state":{"status":"completed","input":{"path":"/work/demo/app.py"}}}"#
+            ],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn v2_schema_reads_activity_instead_of_erroring() {
+        let db = temp_db("stats");
+        seed_v2(&db);
+        let stats = cached_local_stats(
+            &Config {
+                db: db.clone(),
+                recovered_setting: None,
+                ..Config::default()
+            },
+            &Caches::new(),
+        )
+        .unwrap();
+
+        assert!(stats.get("error").is_none(), "unexpected error: {}", stats["error"]);
+        assert_eq!(stats["totals"]["sessions"], 1);
+        assert_eq!(stats["totals"]["tokens_total"], 200.0);
+        assert_eq!(stats["sessions"][0]["model"], "opencode-go/deepseek-v4-flash");
+        assert_eq!(stats["files"][0][0], "/work/demo/app.py");
+        let day_total: f64 = stats["days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| num(&d["total"]))
+            .sum();
+        assert_eq!(day_total, 200.0);
+    }
+
+    #[test]
+    fn v2_schema_prompts_use_session_messages() {
+        let db = temp_db("prompts");
+        seed_v2(&db);
+        let con = connect_ro(&db).unwrap();
+        let prompts = session_prompts(&con, "v1");
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0]["p"], "hello");
     }
 }
