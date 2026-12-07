@@ -1685,10 +1685,42 @@ impl Tui {
 
     fn load_data(&mut self) {
         self.status.clear();
+        let sync_harness = if self.visible.get("opencode") {
+            0
+        } else {
+            TUI_HARNESS_KEYS
+                .iter()
+                .position(|k| self.visible.get(k))
+                .unwrap_or(0)
+        };
         for (index, key) in TUI_HARNESS_KEYS.iter().enumerate() {
-            if self.visible.get(key) {
+            if !self.visible.get(key) {
+                continue;
+            }
+            if index == sync_harness {
+                let cfg = self.cfg.clone();
+                let caches = self.caches.clone();
+                let result = load_harness(index, &cfg, &caches);
+                match (index, result) {
+                    (0, Ok(value)) => self.s = Some(value),
+                    (0, Err(error)) => {
+                        self.s = None;
+                        self.set_status(format!("OpenCode error: {error}"));
+                    }
+                    (1, Ok(value)) => self.r = Some(value),
+                    (1, Err(_)) => self.r = None,
+                    (2, Ok(value)) => self.c = Some(value),
+                    (2, Err(_)) => self.c = None,
+                    _ => {}
+                }
+            } else {
                 self.start_load(index);
             }
+        }
+        if self.pending.is_empty() {
+            self.loading = false;
+            self.last = Instant::now();
+            self.msg = format!("updated {}", Local::now().format("%H:%M:%S"));
         }
     }
 
@@ -5083,12 +5115,13 @@ pub fn run(cfg: Config) -> Result<(), String> {
         tui.draw_loading(&mut scr);
         scr.flush().map_err(|e| e.to_string())?;
 
+        tui.load_data();
+
         if tui.auto_start {
             tui.start_server(11);
         } else {
             tui.status = "server auto-start disabled · open the Server tab".to_string();
         }
-        tui.load_data();
 
         loop {
             tui.poll_data();
