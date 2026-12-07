@@ -59,6 +59,8 @@ chmod +x opencode-dashboard-v*-linux-x86_64
 
 On Windows, run the downloaded `.exe` directly.
 
+On Linux, double-clicking the executable from a graphical file manager opens the dashboard in a terminal automatically. The app looks for `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xterm`, `alacritty`, or `kitty`. Explicit `--web` mode still starts the server without opening a terminal.
+
 The default terminal UI starts a local web server, normally at:
 
 ```text

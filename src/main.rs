@@ -10,6 +10,52 @@ use config::Config;
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
+#[cfg(target_os = "linux")]
+fn linux_terminal_launch_needed(
+    already_launched: bool,
+    has_term: bool,
+    has_display: bool,
+    has_wayland: bool,
+) -> bool {
+    !already_launched && !has_term && (has_display || has_wayland)
+}
+
+#[cfg(target_os = "linux")]
+fn launch_linux_terminal() -> bool {
+    if !linux_terminal_launch_needed(
+        std::env::var_os("OCD_TERMINAL_LAUNCH").is_some(),
+        std::env::var_os("TERM").is_some(),
+        std::env::var_os("DISPLAY").is_some(),
+        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+    ) {
+        return false;
+    }
+    let Ok(executable) = std::env::current_exe() else {
+        return false;
+    };
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let terminals: [(&str, &[&str]); 6] = [
+        ("x-terminal-emulator", &["-e"]),
+        ("gnome-terminal", &["--"]),
+        ("konsole", &["-e"]),
+        ("xterm", &["-e"]),
+        ("alacritty", &["-e"]),
+        ("kitty", &[]),
+    ];
+    for (terminal, prefix) in terminals {
+        let mut command = std::process::Command::new(terminal);
+        command.args(prefix).arg(&executable).args(&arguments);
+        command.env("OCD_TERMINAL_LAUNCH", "1");
+        if let Ok(current_dir) = std::env::current_dir() {
+            command.current_dir(current_dir);
+        }
+        if command.spawn().is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
 fn usage() {
     println!(
         "OpenCode usage dashboard (Rust)\n\n\
@@ -103,6 +149,10 @@ fn main() -> ExitCode {
                 }
             };
         }
+        #[cfg(target_os = "linux")]
+        if launch_linux_terminal() {
+            return ExitCode::SUCCESS;
+        }
         eprintln!("warning: stdout is not a terminal; starting the web server instead");
     }
 
@@ -139,5 +189,19 @@ fn main() -> ExitCode {
             eprintln!("error: could not bind 127.0.0.1:{port}: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::linux_terminal_launch_needed;
+
+    #[test]
+    fn linux_terminal_launch_requires_graphical_double_click_context() {
+        assert!(linux_terminal_launch_needed(false, false, true, false));
+        assert!(linux_terminal_launch_needed(false, false, false, true));
+        assert!(!linux_terminal_launch_needed(false, true, true, false));
+        assert!(!linux_terminal_launch_needed(true, false, true, false));
+        assert!(!linux_terminal_launch_needed(false, false, false, false));
     }
 }
