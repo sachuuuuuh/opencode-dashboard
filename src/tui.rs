@@ -1658,11 +1658,13 @@ impl Tui {
     }
 
     fn poll_data(&mut self) {
+        let mut received = false;
         while let Ok(loaded) = self.data_rx.try_recv() {
             if loaded.generation != self.load_generation {
                 continue;
             }
             self.pending.remove(&loaded.index);
+            received = true;
             match (loaded.index, loaded.result) {
                 (0, Ok(value)) => self.s = Some(value),
                 (0, Err(error)) => {
@@ -1676,7 +1678,7 @@ impl Tui {
                 _ => {}
             }
         }
-        if self.pending.is_empty() {
+        if received && self.pending.is_empty() {
             self.loading = false;
             self.last = Instant::now();
             self.msg = format!("updated {}", Local::now().format("%H:%M:%S"));
@@ -1729,7 +1731,16 @@ impl Tui {
         self.load_generation += 1;
         self.pending.clear();
         self.caches.clear();
-        self.load_data();
+        self.status.clear();
+        for (index, key) in TUI_HARNESS_KEYS.iter().enumerate() {
+            if self.visible.get(key) {
+                self.start_load(index);
+            }
+        }
+        if self.pending.is_empty() {
+            self.loading = false;
+            self.last = Instant::now();
+        }
     }
     fn build_cards(&self, tab: usize) -> Vec<Card> {
         let days = self.days();
@@ -5155,17 +5166,15 @@ pub fn run(cfg: Config) -> Result<(), String> {
                     break;
                 }
             }
-            match pressed {
-                Some(key) => {
-                    if !tui.handle_key(key) {
-                        break;
-                    }
+            if let Some(key) = pressed {
+                if !tui.handle_key(key) {
+                    break;
                 }
-                None => {
-                    if tui.pending.is_empty() && tui.last.elapsed() > Duration::from_secs(30) {
-                        tui.refresh();
-                    }
-                }
+            }
+            // Auto-refresh independently of input so the TUI keeps updating
+            // even while the user is moving the mouse or pressing keys.
+            if tui.pending.is_empty() && tui.last.elapsed() > Duration::from_secs(30) {
+                tui.refresh();
             }
         }
         Ok(())
@@ -5452,6 +5461,20 @@ mod tests {
         assert!(!h.contains(14, 5));
         assert!(!h.contains(10, 6));
         assert!(!h.contains(9, 5));
+    }
+
+    #[test]
+    fn idle_poll_keeps_refresh_clock_running() {
+        let cfg = Config {
+            db: std::env::temp_dir().join("ocd-tui-test-nonexistent.db"),
+            ..Config::default()
+        };
+        let mut tui = Tui::new(cfg);
+        tui.last = Instant::now() - Duration::from_secs(60);
+        for _ in 0..5 {
+            tui.poll_data();
+        }
+        assert!(tui.last.elapsed() >= Duration::from_secs(60));
     }
 
     #[test]
