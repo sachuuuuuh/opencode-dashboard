@@ -20,6 +20,9 @@ const PAGE: &str = include_str!("../assets/page.html");
 
 /// How many times to retry binding a port before giving up on it.
 const BIND_ATTEMPTS: usize = 8;
+/// Briefly retry an occupied port because a just-stopped listener may still
+/// be releasing it on Windows.
+const ADDR_IN_USE_ATTEMPTS: usize = 4;
 /// Delay between bind attempts.
 const BIND_RETRY_MS: u64 = 25;
 
@@ -329,6 +332,7 @@ fn bind(port: u16, cfg: &Config, caches: Caches) -> Result<Arc<App>, String> {
     // port can still be held for a few milliseconds. Retry briefly instead of
     // failing the restart outright.
     let mut last_err = String::new();
+    let mut addr_in_use_attempts = 0usize;
     for attempt in 0..BIND_ATTEMPTS {
         match bind_listener(addr) {
             Ok(listener) => {
@@ -344,10 +348,11 @@ fn bind(port: u16, cfg: &Config, caches: Caches) -> Result<Arc<App>, String> {
             }
             Err(e) => {
                 last_err = e.to_string();
-                // An occupied port will not become free by retrying in this
-                // process. Move to the next candidate immediately.
                 if e.kind() == std::io::ErrorKind::AddrInUse {
-                    break;
+                    addr_in_use_attempts += 1;
+                    if addr_in_use_attempts >= ADDR_IN_USE_ATTEMPTS {
+                        break;
+                    }
                 }
                 if attempt + 1 < BIND_ATTEMPTS {
                     thread::sleep(Duration::from_millis(BIND_RETRY_MS));
