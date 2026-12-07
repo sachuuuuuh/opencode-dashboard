@@ -2921,6 +2921,8 @@ applyHarness();
 try{$('recap-picker').value=RECAP_DATE;}catch(_){}
 initRouting();
 if(S){$('status').textContent='Updated just now';}
+// Register this browser window immediately so the TUI-hosted server stays alive.
+load();
 </script>
 </body>
 </html>
